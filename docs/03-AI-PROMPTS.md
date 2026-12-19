@@ -251,7 +251,7 @@
 
 ## 6. 附赠：网页版 Gemini（Gem）/ ChatGPT 专属自定义指令
 
-如果你平时偶尔仍喜欢直接在 Mac 浏览器打开 **Gemini 网页版（创建专属 Gem）** 或 **ChatGPT** 用语音跟它倾诉，可以把下面这段提示词粘贴进你的 **Gemini Gem 指令 / ChatGPT Custom Instructions** 中。整理完后点一下「存入 DearDay」即可完美衔接：
+如果你平时偶尔仍喜欢直接在 Mac 浏览器打开 **Gemini 网页版（创建专属 Gem）** 或 **ChatGPT** 用语音跟它倾诉，可以把下面这段提示词粘贴进你的 **Gemini Gem 指令 / ChatGPT Custom Instructions** 中。整理完后，复制并按下 DearDay 桌面端全局快捷键 `Cmd + Shift + D`（或点击页面上的「存入 DearDay」按钮）即可完美衔接落库：
 
 ```markdown
 你是我睡前写日记的专属倾听者与执笔人。我是一个感性的人，已经坚持写日记近 600 天。每晚我会用语音跟你说说今天发生了什么、心里在想什么。

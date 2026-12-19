@@ -1,0 +1,46 @@
+appId: com.dearday.desktop
+productName: DearDay
+copyright: Copyright © 2026 DearDay
+directories:
+  buildResources: build
+  output: release
+files:
+  - "out/**/*"
+  - "package.json"
+  - "!node_modules/.cache/**"
+extraResources:
+  - from: fixtures/sample-dayone.json
+    to: fixtures/sample-dayone.json
+  - from: extensions/web-clipper
+    to: extensions/web-clipper
+asar: true
+asarUnpack:
+  - "node_modules/better-sqlite3/**"
+  - "node_modules/bindings/**"
+  - "node_modules/file-uri-to-path/**"
+mac:
+  category: public.app-category.lifestyle
+  icon: build/icon.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  extendInfo:
+    NSMicrophoneUsageDescription: "DearDay 需要访问麦克风以录制你的深夜语音倾诉，原声将 100% 保存在本机目录。"
+    NSAudioCaptureUsageDescription: "DearDay 需要访问音频设备以完成晚间语音日记录制。"
+    LSApplicationCategoryType: public.app-category.lifestyle
+dmg:
+  title: "DearDay · 深夜私人日记"
+  window:
+    width: 540
+    height: 380
+  artifactName: "${productName}-${version}-${arch}.${ext}"

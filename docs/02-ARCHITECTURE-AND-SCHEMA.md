@@ -1,29 +1,61 @@
 # DearDay 技术架构、数据库 Schema 与接口规范
 
-## 1. 技术栈选型（Mac 本地优先，平滑兼容未来跨端）
+## 1. 技术栈选型（macOS 桌面端优先架构）
+
+以打造原生感极强的 **macOS 独立桌面客户端（`DearDay.app`）** 为第一优先级，采用全栈统一 TypeScript 的 **`Electron + electron-vite + React`** 桌面架构，兼顾 macOS 原生能力（菜单栏托盘、全局快捷键、原生文件对话框、系统钥匙串加密）与 MCP / 本地网桥无缝共用同一套核心业务层：
 
 | 层级 | 技术选型 | 选型理由 |
 | :--- | :--- | :--- |
-| **应用框架** | **Next.js (App Router, TypeScript)** | 前后端同构单仓库，本地启动一个进程即可同时提供优雅的 Web UI 与本地 REST API；未来若需部署到私有云或局域网供手机 PWA 访问，零前端重写。 |
-| **UI 与动效** | **Tailwind CSS + Lucide Icons + Framer Motion** | 快速定制深夜暖暗色纸张质感与柔和的录音呼吸、卡片浮现动效。 |
-| **本地数据库** | **SQLite (`better-sqlite3` + Drizzle ORM)** | 零外部依赖、单文件落盘、支持 WAL 高并发读写，备份仅需拷贝单个文件。 |
-| **向量检索** | **SQLite `BLOB` (`Float32Array`) + 内存余弦相似度** | 600～10,000 篇日记的 768 维向量仅占约 2MB～30MB，Node.js 进程内精确计算耗时 `< 3ms`，无需引入繁重的外部向量库。 |
-| **AI SDK** | **`@google/genai` (官方 Google Gen AI SDK)** | 原生支持 Gemini 多模态音频直接输入、Structured Outputs（严格 JSON Schema 输出）以及文本 Embedding。 |
-| **MCP 服务** | **`@modelcontextprotocol/sdk`** | 官方 TypeScript MCP SDK，与主库共享同一套 SQLite 数据访问层，同时支持 `stdio` 模式与 HTTP `/api/mcp` 接入。 |
-| **天气与地理** | **Open-Meteo API（免费免 Key）** | 支持获取写日记当晚的实时天气，也支持通过 `archive-api.open-meteo.com` 为拆篇补齐历史某天的真实天气。 |
+| **桌面端基座** | **Electron + `electron-vite` + `electron-builder`** | 极速热更新与打包构建；原生支持 macOS `hiddenInset` 沉浸式标题栏、顶部菜单栏 `Tray`、系统全局快捷键 `globalShortcut`、麦克风权限申请、系统钥匙串 `safeStorage` 与原生磁盘文件直读，一键打包 `.app` / `.dmg`。 |
+| **桌面渲染层** | **React 19 + TypeScript + Tailwind CSS + Framer Motion** | 快速定制深夜暖暗色纸张质感、无边框窗口拖拽顶栏与柔和的录音呼吸、卡片浮现动效。 |
+| **进程通信层** | **Typed Electron IPC (`ipcMain.handle` + `contextBridge`)** | 开启 `contextIsolation: true`，渲染进程通过强类型的 `window.dearday.*` 安全调用主进程数据库与 AI 能力，并实时监听外部 MCP 入库推送事件。 |
+| **本地数据库** | **SQLite (`better-sqlite3` + Drizzle ORM)** | 运行于 Electron 主进程，零外部依赖、单文件落盘、支持 WAL 高并发读写，备份仅需拷贝单个文件。 |
+| **向量检索** | **SQLite `BLOB` (`Float32Array`) + 主进程内存余弦相似度** | 600～10,000 篇日记的 768 维向量仅占约 2MB～30MB，Node 主进程内精确计算耗时 `< 3ms`，无需安装任何外部向量数据库。 |
+| **AI SDK** | **`@google/genai` (官方 Google Gen AI SDK)** | 在主进程直接读取本地录音文件调用 Gemini 多模态音频接口、Structured Outputs（严格 JSON Schema 输出）及文本 Embedding。 |
+| **MCP 与本地网桥** | **`@modelcontextprotocol/sdk` + 主进程内嵌 Loopback HTTP (`127.0.0.1:3847`)** | 桌面应用启动后在后台监听 `127.0.0.1:3847`，同时服务本地 Streamable HTTP MCP 与浏览器 Gemini/ChatGPT 一键存入请求；也提供独立 `stdio` MCP 入口。 |
+| **天气与地理** | **Open-Meteo API（免费免 Key）** | 支持获取写日记当晚的实时天气，也支持通过 `archive-api.open-meteo.com` 为手动拆分出的历史日期补齐真实天气。 |
 
 ---
 
-## 2. 本地数据存储目录结构
+## 2. 项目工程结构与本地数据目录
 
-默认将数据存储在用户目录 `~/.dearday/`（可通过环境变量 `DEARDAY_DATA_DIR` 自定义，例如指向 iCloud Drive 同步目录以实现自动云备份），与代码仓库完全解耦，防止误提交隐私日记到 Git：
+### 2.1 桌面端代码工程结构（`electron-vite` 标准多进程结构）
+
+```text
+dearday/
+├── electron.vite.config.ts
+├── electron-builder.yml        # macOS .app / .dmg 打包与麦克风权限声明 (NSMicrophoneUsageDescription)
+├── src/
+│   ├── main/                   # Electron 主进程 (Node 环境)
+│   │   ├── index.ts            # BrowserWindow (hiddenInset)、Menu Bar Tray、globalShortcut 生命周期
+│   │   ├── ipc.ts              # 统一注册 ipcMain.handle 路由
+│   │   ├── db/                 # better-sqlite3 连接、WAL 配置与 Drizzle Schema 迁移
+│   │   ├── services/           # 核心领域服务 (Diary / DayOneImport / Gemini / VectorEcho / People / Weather)
+│   │   └── loopbackServer.ts   # 内嵌 127.0.0.1:3847 本地服务 (承载 /mcp 与 /api/ingest，入库即通知 UI 刷新)
+│   ├── preload/
+│   │   └── index.ts            # contextBridge 暴露强类型 window.dearday API
+│   ├── renderer/               # React 桌面 UI 渲染进程
+│   │   └── src/                # 深夜纸张主题界面、分段录音器、时间轴、月历、手动拆分器、人物羁绊与回响抽屉
+│   ├── shared/
+│   │   └── types.ts            # 主进程、Preload、Renderer 与 MCP 共享的 TypeScript 类型契约
+│   └── mcp/
+│       └── stdio.ts            # 独立 stdio MCP Server 入口 (复用 src/main/services 核心逻辑)
+├── extensions/
+│   └── web-clipper/            # 可选：供浏览器网页版 Gemini / ChatGPT 一键存入桌面端的轻量 Chrome 扩展
+└── fixtures/
+    └── sample-dayone.json      # 内置 Day One 导入与多日识别测试样本
+```
+
+### 2.2 本地隐私数据目录结构
+
+默认将数据存储在 `~/.dearday/`（或 macOS 标准应用数据目录 `~/Library/Application Support/DearDay/`，支持在桌面端「设置」页通过原生文件夹选择器一键更改路径——例如直接选定 **iCloud Drive** 下的文件夹以实现无感自动云备份，亦支持环境变量 `DEARDAY_DATA_DIR` 覆盖）：
 
 ```text
 ~/.dearday/
 ├── dearday.db              # SQLite 主数据库 (开启 WAL 模式)
 ├── audios/                 # 晚间语音原声录音文件 (按年月归档，如 2026-12/2026-12-18_231500.webm)
 ├── media/                  # 预留：Day One 极少量图片或未来配图
-├── imports_backup/         # 原始上传的 Day One JSON 备份副本
+├── imports_backup/         # 原始导入的 Day One JSON 备份副本
 └── exports_markdown/       # 按需一键导出的标准 Markdown 日记集 (YYYY/YYYY-MM-DD.md)
 ```
 
@@ -165,11 +197,11 @@ Day One `Journal.json` 单条结构映射规则：
 2. **第二阶段：AI 识别打标（只读不改原文）**
    * Gemini 仅判断 `is_multi_day`（布尔值），并返回一句话判断依据 `reason`、文中的时间线索词 `time_clues`（用于在阅读/拆分界面高亮提示）以及推测涉及的日期列表 `suggested_dates`。
    * 若 `is_multi_day === true`，将该日记更新为 `multi_day_flag = 'flagged'` 并写入 `multi_day_hint_json`，供时间轴顶部的「疑似多日合一」筛选器集中展示。
-3. **第三阶段：用户主动拆分与一键还原事务**
-   * 用户在手动拆分界面插入 1 个或多个拆分点并指定各段 `logical_date` 后提交 `POST /api/entries/[id]/split`：
-     * 在单个 SQLite 事务中：更新原日记为其中对应日期的一篇（标记 `multi_day_flag = 'split_done'`, `split_index = 0`），并插入拆分出的新日记条目（共享同一个 `raw_import_id`，`source = 'dayone_split'`，`split_index = 1, 2...`，继承标签与城市位置，若存在经纬度可异步调用 Open-Meteo Historical API 补齐对应日期的历史天气）。
+3. **第三阶段：用户主动拆分与一键还原事务（桌面端 IPC 调用）**
+   * 用户在手动拆分界面插入 1 个或多个拆分点并指定各段 `logical_date` 后，通过桌面端 IPC 调用 `window.dearday.entries.split(entryId, segments)`：
+     * 主进程在单个 SQLite 事务中：更新原日记为其中对应日期的一篇（标记 `multi_day_flag = 'split_done'`, `split_index = 0`），并插入拆分出的新日记条目（共享同一个 `raw_import_id`，`source = 'dayone_split'`，`split_index = 1, 2...`，继承标签与城市位置，若存在经纬度可异步调用 Open-Meteo Historical API 补齐对应日期的历史天气）。
      * 触发拆分后各篇日记的向量重新生成与人物提及重新关联。
-   * **一键还原**：由于 `raw_imports` 保存了原始完整文本与元数据，用户随时可调用 `POST /api/entries/restore-import` 根据 `raw_import_id` 删掉拆出的子篇并恢复原始单篇状态。
+   * **一键还原**：由于 `raw_imports` 保存了原始完整文本与元数据，用户随时可通过 `window.dearday.entries.restoreImport(rawImportId)` 删掉拆出的子篇并恢复原始单篇状态。
 
 ### 4.3 600 天个人文风样本自动遴选机制
 导入 Day One 数据完成后，系统自动初始化用户的**专属文风档案（Style Profile）**：
@@ -191,13 +223,22 @@ Day One `Journal.json` 单条结构映射规则：
 
 ---
 
-## 5. 外部接入层规范（MCP + 网页版一键入库）
+## 5. 桌面端原生系统集成与外部 AI 接入层规范
 
-### 5.1 本地 HTTP 写入接口（供网页版 Gemini / ChatGPT 小工具调用）
-* **端点**：`POST http://localhost:3847/api/ingest`
+### 5.1 macOS 桌面端原生能力集成清单
+* **麦克风与音频录制**：主进程启动录音前通过 `systemPreferences.getMediaAccessStatus('microphone')` / `askForMediaAccess('microphone')` 检查系统麦克风权限（`electron-builder.yml` 中配置 `extendInfo.NSMicrophoneUsageDescription`）；渲染进程通过 `MediaRecorder` 采集音频并通过 IPC 将 Buffer 直接写入 `~/.dearday/audios/`，主进程读取该音频文件直传 `@google/genai`。
+* **菜单栏托盘（Tray）与全局快捷键**：
+  * 主窗口点击关闭按钮（红灯）时默认隐藏到后台托盘（`Cmd + Q` 才真正退出），保证菜单栏快速记录与后台本地 MCP/Ingest 服务随时在线。
+  * 注册全局快捷键 `CommandOrControl+Shift+R`（唤起主窗口并聚焦语音倾诉舱）与 `CommandOrControl+Shift+D`（读取系统剪贴板 `clipboard.readText()`，弹出轻量确认或直接写入今晚日记并发送 macOS 原生系统通知）。
+* **API Key 安全存储**：优先利用 Electron `safeStorage.encryptString()` 调用 macOS Keychain 加密存储用户填入的 Gemini API Key（开发环境亦兼容读取环境变量 `GEMINI_API_KEY`）。
+
+### 5.2 主进程内嵌 Loopback HTTP 写入接口（供网页版 Gemini / ChatGPT 一键入库）
+桌面应用主进程在后台启动轻量本地监听服务（仅绑定本机回环地址 `127.0.0.1:3847`，绝不暴露公网或局域网，极度安全）：
+* **端点**：`POST http://127.0.0.1:3847/api/ingest`
 * **鉴权与跨域**：
-  * Header `Authorization: Bearer <ingest_api_token>`（或请求体携带 `token` 以兼容 Bookmarklet 表单/Fetch）。
-  * 服务端对 `/api/ingest` 显式配置 CORS 允许 `https://gemini.google.com` 与 `https://chatgpt.com` 发起的本地请求（并支持 `Access-Control-Allow-Private-Network: true` 以兼容 Chromium 本地网络访问策略）。
+  * Header `Authorization: Bearer <ingest_api_token>`。
+  * 显式配置 CORS 允许 `https://gemini.google.com` 与 `https://chatgpt.com` 发起请求（含 `Access-Control-Allow-Private-Network: true`）。
+  * **桌面端联动**：每当收到外部写入请求并落库成功后，主进程立即通过 `mainWindow.webContents.send('entries:changed')` 通知桌面界面实时刷新，并弹出一条温和的 macOS 系统通知（*“已将最新内容存入今晚日记”*）。
 * **请求体**：
   ```json
   {
@@ -209,22 +250,17 @@ Day One `Journal.json` 单条结构映射规则：
     "source": "web_ingest"
   }
   ```
-* **配套前端交付物**：在 DearDay「设置 -> 外部接入」页面内置：
-  1. **Tampermonkey 油猴脚本 / 轻量 Chrome 扩展目录（`extensions/web-clipper/`）**：在 `gemini.google.com` 和 `chatgpt.com` 每条 AI 回复底部自动渲染一个低调的 `✦ 存入 DearDay` 按钮，点击即通过扩展后台脚本发送至 `localhost:3847/api/ingest`（完全绕过网页 CSP 限制，体验最丝滑）。
-  2. **快捷粘贴/全局唤起模式**：若不装扩展，复制后切回 DearDay 按 `Cmd + V` 快捷入库。
+* **配套浏览器扩展（可选增强）**：在 `extensions/web-clipper/` 提供轻量 Chrome 扩展（Manifest V3），在 `gemini.google.com` 和 `chatgpt.com` 回复底部注入 `✦ 存入 DearDay` 按钮，点击直连桌面端 `127.0.0.1:3847/api/ingest`（若不想装浏览器扩展，直接复制后按桌面端全局快捷键 `Cmd + Shift + D` 同样一键入库）。
 
-### 5.2 `dearday-mcp` Server 工具定义
-提供独立入口脚本 `mcp/server.ts`（支持 `stdio` 挂载到 Claude Desktop / Gemini CLI / Cursor / Cherry Studio，也挂载到 Next.js `/api/mcp`）：
-
-1. **`save_diary_entry`**
-   * 描述：创建今晚（或指定日期）的日记，或向已有日记追加段落。写入后自动触发向量化、天气补全与人物提取。
-   * 参数：`{ content: string, date?: string, mode?: "create" | "append", mood_label?: string, tags?: string[] }`
-2. **`get_recent_diaries`**
-   * 描述：读取最近 `days` 天（默认 7 天，最大 30 天）的日记内容与心境，帮助 AI 在睡前聊天时了解近期生活脉络。
-   * 参数：`{ days?: number }`
-3. **`search_memories`**
-   * 描述：在过去 600+ 天的日记库中进行语义向量 + 关键词混合搜索。
-   * 参数：`{ query: string, limit?: number }`
-4. **`get_person_memories`**
-   * 描述：查询某个重要人物/朋友在过往日记中的出现时间线与故事摘要。
-   * 参数：`{ name: string, limit?: number }`
+### 5.3 `dearday-mcp` Server 双模式接入与原生模块 ABI 避坑规范
+* **模式一（推荐：桌面端运行时直连 HTTP MCP）**：主进程内嵌服务同时暴露 `http://127.0.0.1:3847/mcp`（Streamable HTTP MCP），支持 HTTP MCP 的客户端可直接连接，且写入后桌面 UI 实时同步刷新。
+* **模式二（标准 `stdio` MCP，兼容 Claude Desktop / Gemini CLI / Cursor / Cherry Studio 等）**：
+  * 提供 `src/mcp/stdio.ts` 入口。
+  * **关键工程避坑规范（`better-sqlite3` ABI 一致性）**：由于 `better-sqlite3` 会针对 Electron 内置的 Node ABI 编译，若外部 MCP 客户端使用系统 `node` 直接运行可能会触发 `NODE_MODULE_VERSION` 不匹配。因此：
+    1. `stdio.ts` 优先检测 `127.0.0.1:3847` 桌面端是否在线，在线时直接通过本地 HTTP 代理转发工具调用（零原生依赖，且能触发桌面 UI 实时刷新！）；
+    2. 若桌面端未启动，设置页生成的 MCP 客户端配置命令统一使用 Electron 可执行文件配合环境变量 `ELECTRON_RUN_AS_NODE=1` 启动 `stdio.js`，从根源上 100% 消除 Node 与 Electron 原生模块 ABI 冲突。
+* **提供的 4 个核心 MCP 工具**：
+  1. **`save_diary_entry`**：创建今晚（或指定日期）的日记，或向已有日记追加段落。写入后自动触发向量化、天气补全与人物提取。参数：`{ content: string, date?: string, mode?: "create" | "append", mood_label?: string, tags?: string[] }`
+  2. **`get_recent_diaries`**：读取最近 `days` 天（默认 7 天，最大 30 天）的日记内容与心境，帮助 AI 在睡前聊天时了解近期生活脉络。参数：`{ days?: number }`
+  3. **`search_memories`**：在过去 600+ 天的日记库中进行语义向量 + 关键词混合搜索。参数：`{ query: string, limit?: number }`
+  4. **`get_person_memories`**：查询某个重要人物/朋友在过往日记中的出现时间线与故事摘要。参数：`{ name: string, limit?: number }`

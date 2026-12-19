@@ -1,13 +1,19 @@
 {
   "name": "dearday",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "DearDay — 面向长期写作者的 macOS 本地优先深夜私密日记客户端",
+  "main": "./out/main/index.js",
+  "author": "DearDay",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3847",
-    "build": "next build",
-    "start": "next start -p 3847",
-    "typecheck": "tsc --noEmit",
-    "mcp": "tsx mcp/server.ts"
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3 && (test $(uname) = Darwin && codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node || true)",
+    "postinstall": "(electron-builder install-app-deps && (test $(uname) = Darwin && codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node || true)) || true",
+    "package:mac": "npm run build && electron-builder --mac",
+    "mcp:stdio": "ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron ./out/main/mcp/stdio.js"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
@@ -17,21 +23,25 @@
     "drizzle-orm": "^0.43.1",
     "framer-motion": "^12.12.0",
     "lucide-react": "^0.511.0",
-    "next": "^15.3.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.7",
+    "@electron/rebuild": "^3.7.2",
+    "@tailwindcss/vite": "^4.1.7",
     "@types/adm-zip": "^0.5.7",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
-    "postcss": "^8.5.3",
+    "@vitejs/plugin-react": "^4.4.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^3.1.0",
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vite": "^6.2.0"
   }
 }

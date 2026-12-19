@@ -1,4 +1,4 @@
-const DEFAULT_SERVER = "http://localhost:3847";
+const DEFAULT_SERVER = "http://127.0.0.1:3847";
 
 async function getConfig() {
   const data = await chrome.storage.local.get(["serverUrl", "apiToken"]);

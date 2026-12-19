@@ -5,7 +5,7 @@ const saveBtn = document.getElementById("saveBtn");
 const testBtn = document.getElementById("testBtn");
 
 chrome.storage.local.get(["serverUrl", "apiToken"], (data) => {
-  serverUrlInput.value = data.serverUrl || "http://localhost:3847";
+  serverUrlInput.value = data.serverUrl || "http://127.0.0.1:3847";
   apiTokenInput.value = data.apiToken || "";
 });
 
@@ -15,7 +15,7 @@ function setStatus(text, isError = false) {
 }
 
 saveBtn.addEventListener("click", () => {
-  const serverUrl = (serverUrlInput.value.trim() || "http://localhost:3847").replace(
+  const serverUrl = (serverUrlInput.value.trim() || "http://127.0.0.1:3847").replace(
     /\/+$/,
     ""
   );
@@ -30,7 +30,7 @@ testBtn.addEventListener("click", () => {
   chrome.runtime.sendMessage(
     {
       type: "DEARDAY_PING",
-      serverUrl: serverUrlInput.value.trim() || "http://localhost:3847",
+      serverUrl: serverUrlInput.value.trim() || "http://127.0.0.1:3847",
       apiToken: apiTokenInput.value.trim(),
     },
     (resp) => {
