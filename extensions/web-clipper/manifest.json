@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "DearDay Web Clipper · 一键存入深夜日记",
+  "version": "1.0.0",
+  "description": "在网页版 Gemini 与 ChatGPT 回复旁一键将整理好的日记存入本地 DearDay，告别手动复制粘贴。",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://localhost:3847/*",
+    "http://127.0.0.1:3847/*",
+    "https://gemini.google.com/*",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "DearDay Web Clipper",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "metadata": {
+    "version": "1.0"
+  },
+  "entries": [
+    {
+      "uuid": "D101-2025-1218-SINGLE-001",
+      "creationDate": "2025-12-18T15:25:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": true,
+      "tags": ["冬夜", "散步", "生活"],
+      "text": "今晚降温降得猝不及防，从地铁口出来那一刻，风直接灌进领口里。本来打算直接回家点外卖，走到路口却鬼使神差拐去了江边那条老路。\n\n一路上人很少，只有路灯把梧桐树剩得不多的枯枝投在地面上，晃晃悠悠的。给阿杰发了条语音，说今年好像过得太快了，很多年初想明白的事到了年底又重新变得模糊。他回了一句挺好笑的话，说“迷茫说明你还没麻木，先回家喝口热汤”。\n\n推开门的时候团子蹲在玄关垫子上看我，尾巴慢悠悠拍了两下地板。屋里暖气开得刚好，烧了一壶热姜茶，突然就觉得——就算暂时没有答案，能安安静静度过这样一个冬夜，其实也挺好了。",
+      "weather": {
+        "conditionsDescription": "晴夜",
+        "temperatureCelsius": 5,
+        "weatherCode": "clear-night"
+      },
+      "location": {
+        "placeName": "徐汇滨江",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1782,
+        "longitude": 121.4601
+      }
+    },
+    {
+      "uuid": "D102-2026-0909-SINGLE-002",
+      "creationDate": "2026-09-09T15:10:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": true,
+      "tags": ["秋雨", "家人", "释怀"],
+      "text": "傍晚开始下起绵绵细雨，打在空调外机上嗒嗒作响，空气里终于有了点初秋的凉意。拖了快三周的那个方案今天下午终于定稿了，合上电脑那一刻居然没有想象中的狂喜，只觉得肩膀一下子沉下来，松了一大口气。\n\n晚上洗完澡跟妈妈通了四十多分钟视频。她一边剥柚子一边念叨家里阳台那盆茉莉又开了两朵，问我最近有没有按时吃晚饭。其实听她絮絮叨叨这些鸡毛蒜皮的小事，比任何道理都让人安心。\n\n窗外雨声还没停，给自己倒了半杯梅子酒。以前总怕事情做不够完美，今晚突然有点释怀了——尽了力，剩下的交给时间就好。",
+      "weather": {
+        "conditionsDescription": "细雨",
+        "temperatureCelsius": 22,
+        "weatherCode": "rain"
+      },
+      "location": {
+        "placeName": "静安区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.2288,
+        "longitude": 121.4481
+      }
+    },
+    {
+      "uuid": "D103-2026-1012-SINGLE-003",
+      "creationDate": "2026-10-12T15:40:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["桂花", "老友", "夜聊"],
+      "text": "下班路上闻到小区门口一阵浓得化不开的桂花香，才反应过来十月中旬了。快递柜里躺着老妈寄来的包裹，拆开是一大盒手工桂花糕，还塞了两双厚棉袜，字条上写着“降温了别逞强”。\n\n晚饭后和林深在街角那家很小的咖啡馆坐了一会儿。他最近在犹豫要不要换个城市换份工作，我们聊了很久关于稳定和自由的拉扯，谁也没给出标准答案，但把心里攒着的那些顾虑摊开来说一遍，好像就没那么沉重了。\n\n走回家的路上风很轻，口袋里揣着还剩半块的桂花糕，心里暖融融的。",
+      "weather": {
+        "conditionsDescription": "微云夜空",
+        "temperatureCelsius": 18,
+        "weatherCode": "partly-cloudy-night"
+      },
+      "location": {
+        "placeName": "安福路",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.2156,
+        "longitude": 121.4432
+      }
+    },
+    {
+      "uuid": "D104-2026-1105-SINGLE-004",
+      "creationDate": "2026-11-05T14:50:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["电影", "独处"],
+      "text": "今天工作节奏出奇地平缓，下午四点多就把待办清空了，提前半小时走出写字楼，刚好赶上一场粉紫色的晚霞。\n\n坐地铁回家的时候一直在放空，突然想起昨天看的那部老电影里男主角在海边说的话——人其实很难真正记住某一天发生了什么，记住的往往是那一刻的光线和气味。到家后顺手把那段台词抄在便签上发给了林深，他也说很喜欢。\n\n晚上给团子梳了半小时毛，它舒服得呼噜声像一台小拖拉机，靠在我腿边就睡着了。",
+      "weather": {
+        "conditionsDescription": "晴夜",
+        "temperatureCelsius": 15,
+        "weatherCode": "clear-night"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D105-2026-1118-LATENIGHT-005",
+      "creationDate": "2026-11-18T16:40:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": true,
+      "tags": ["深夜", "读后感"],
+      "text": "一不小心又写到过了零点。其实晚上十点就洗完澡躺上了床，随手翻开那本买来一直没拆封的散文集，居然一口气读了大半本。\n\n里面写到冬夜里远方家人的灯火，看得眼眶微微发热。刚才忍不住给微信置顶的我妈留了条消息，说明年春节早点回去陪她逛花市，也不管她这会儿早就睡了，醒来看到应该会开心吧。\n\n合上书关掉台灯，窗帘缝里透进一点楼下路灯的暖黄，今夜很安静。",
+      "weather": {
+        "conditionsDescription": "薄雾",
+        "temperatureCelsius": 11,
+        "weatherCode": "fog"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D106-2026-1207-MULTIDAY-006",
+      "creationDate": "2026-12-07T15:18:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["补记", "周末", "海边"],
+      "text": "昨晚回家太累倒头就睡了，今晚把昨天和今天的一起补记下来。\n\n昨天（12\\.6 周日）一早和阿杰开车去了滴水湖边。冬天的风特别大，吹得耳朵发疼，但湖面在阳光下亮晶晶的，像撒了一层碎银子。我们在岸边那家独立书店窝了整个下午，一人捧着一杯热美式翻画册，聊起大学时候逃课去操场看云的糗事，笑得眼泪都出来了。回城路上堵了快一个小时，夕阳从车窗斜斜照进来，觉得周末就该这样慢慢浪费。\n\n今天（12\\.7 周一）重新回到工位，上午连开了三个需求评审会，脑子转得有点发烫。中午林深拉我去楼下吃了碗热腾腾的牛肉面，吐槽了一通各自项目的奇葩改稿要求，喝完面汤总算活过来了。\n\n晚上回到家团子大概是怪昨天一整天没陪它，故意背对着我坐在猫爬架最顶层，拿冻干哄了五分钟才肯跳下来蹭我手背。洗完热水澡，整个人总算安静下来了。",
+      "weather": {
+        "conditionsDescription": "微云夜空",
+        "temperatureCelsius": 9,
+        "weatherCode": "partly-cloudy-night"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D107-2026-1212-MULTIDAY-007",
+      "creationDate": "2026-12-12T15:30:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": true,
+      "tags": ["补记", "工作", "居家"],
+      "text": "这几天忙得脚不沾地，连着两天没来得及翻开日记本，趁着周六夜晚一并把前天、昨天和今天补上。\n\n前天周四不知道是不是吹了冷风，下午开始嗓子发紧、头昏沉沉的。硬撑着把线上问题排查完，七点多就打车回家钻进了被窝。老妈听说我有点着凉，立刻在电话里远程指导我煮葱白姜汤，喝完发了一身汗，半夜居然睡得很沉。\n\n昨天周五早上醒来精神好多了，去公司和林深一起做了季度项目的最终演示。本来以为大家会挑不少刺，结果整个流程顺得出奇，结束时老板还特意表扬了细节打磨得很用心。下班时外面飘了点零星小雨，我俩在地铁站口击了个掌，各自回家补觉。\n\n今天周六干脆把闹钟全关了，一觉睡到十一点半。阳光正好晒在客厅地毯上，团子摊成一张毛茸茸的大饼在暖气片旁边打呼噜。下午自己烤了焦糖黄油吐司，配了一壶伯爵红茶，什么计划也没排，只是听着黑胶发呆，感觉流失的电量一点点充回来了。",
+      "weather": {
+        "conditionsDescription": "晴夜",
+        "temperatureCelsius": 7,
+        "weatherCode": "clear-night"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D108-2026-1214-SINGLE-008",
+      "creationDate": "2026-12-14T14:45:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["阅读", "静夜"],
+      "text": "周一居然意外地平静，没有突发消息轰炸，安安静静写了一天代码，把之前一直卡壳的边界逻辑理顺了。\n\n傍晚在阳台收衣服时看到月亮挂在很低的地方，亮得像一枚擦干净的银币。阿杰发来他新拍的胶片扫描图，是上次去湖边拍的那张背影，颗粒感很温柔，我顺手设成了手机锁屏。\n\n夜里泡了脚，听了两首老歌，准备早点睡。",
+      "weather": {
+        "conditionsDescription": "晴夜",
+        "temperatureCelsius": 6,
+        "weatherCode": "clear-night"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D109-2026-1215-SINGLE-009",
+      "creationDate": "2026-12-15T15:05:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["冬雨", "日常"],
+      "text": "下了一整天的冷雨，窗玻璃上蒙着一层细细的水汽。晚上懒得做饭点了份热腾腾的砂锅粥，外卖小哥送来时雨衣都在滴水，特意多塞了包暖宝宝在门把手上让他带走。\n\n吃粥的时候翻了翻去年冬天的相册，顺手给妈妈发了几张团子钻进纸箱里的蠢照，她在家族群里笑得停不下来。这种湿冷的夜里，屋里有一盏暖黄台灯和一碗热粥，就已经很奢侈了。",
+      "weather": {
+        "conditionsDescription": "小雨",
+        "temperatureCelsius": 8,
+        "weatherCode": "rain"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    },
+    {
+      "uuid": "D110-2026-1217-MULTIDAY-010",
+      "creationDate": "2026-12-17T15:20:00Z",
+      "timeZone": "Asia/Shanghai",
+      "starred": false,
+      "tags": ["补记", "晚风", "整理"],
+      "text": "昨天晚上和林深约在小酒馆吃饭，喝了两杯温清酒聊到十一点多，回来头有点微醺就没打开电脑。他最后还是决定明年春天先去大理旅居两个月试试看，看他眼睛亮起来的样子，我打心底替他高兴。散场后沿着街边慢慢走回家，寒风吹在脸上反而很清醒。\n\n今天周四节奏缓了很多，午休时把电脑里积攒了一整年的零碎照片和旧日记重新归了类，突然有种把这一年妥善安放好的仪式感。傍晚给我妈打了个简短的电话，确认好了冬至那天包饺子的馅料——她坚持要包白菜猪肉的，说冬天吃这个最踏实。\n\n窗外夜色很深，明天就是周五了，心情轻轻的。",
+      "weather": {
+        "conditionsDescription": "晴夜",
+        "temperatureCelsius": 6,
+        "weatherCode": "clear-night"
+      },
+      "location": {
+        "placeName": "徐汇区",
+        "localityName": "上海",
+        "country": "中国",
+        "latitude": 31.1889,
+        "longitude": 121.4365
+      }
+    }
+  ]
+}
