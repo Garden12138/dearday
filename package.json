@@ -10,8 +10,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "rebuild:native": "electron-rebuild -f -w better-sqlite3 && (test $(uname) = Darwin && codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node || true)",
-    "postinstall": "(electron-builder install-app-deps && (test $(uname) = Darwin && codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node || true)) || true",
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3 && node -e \"if (process.platform === 'darwin') require('child_process').execSync('codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node', { stdio: 'inherit' })\"",
+    "postinstall": "node -e \"const cp = require('child_process'); try { cp.execSync('electron-builder install-app-deps', { stdio: 'inherit' }); if (process.platform === 'darwin') cp.execSync('codesign --force --sign - node_modules/better-sqlite3/build/Release/better_sqlite3.node', { stdio: 'inherit' }); } catch {}\"",
     "package:mac": "npm run build && electron-builder --mac",
     "mcp:stdio": "ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron ./out/main/mcp/stdio.js"
   },
