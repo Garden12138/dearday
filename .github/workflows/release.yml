@@ -1,0 +1,105 @@
+name: Build & Release macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or overwrite"
+        required: true
+        default: "v0.1.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-mac:
+    runs-on: macos-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag: ${TAG}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Electron app
+        run: npm run build
+
+      - name: Package macOS DMG & ZIP (arm64)
+        run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Package Chrome extension
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p release
+          (cd extensions/web-clipper && zip -r "../../release/dearday-web-clipper-${TAG}.zip" . -x "*.DS_Store")
+          ls -lh release/
+
+      - name: Publish or overwrite GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          cat <<EOF > release-notes.md
+          ## DearDay ${TAG} — macOS 深夜私密日记桌面客户端
+
+          基于 \`Electron + electron-vite + React 19 + TypeScript + better-sqlite3\` 构建的 macOS 本地优先私人日记桌面应用。
+
+          ### 下载与安装（Apple Silicon MacBook Pro）
+          - 下载下方 \`DearDay-*-arm64.dmg\`，打开后将 **DearDay** 拖入 \`Applications\` 即可使用。
+          - 由于 GitHub Actions 构建未配置 Apple Developer ID 签名/公证，**首次打开**若提示“已损坏”或“无法验证开发者”，请在终端执行一次：
+            \`\`\`bash
+            xattr -cr /Applications/DearDay.app
+            \`\`\`
+            或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+          - **Chrome / Arc / Edge 扩展**：解压附件 \`dearday-web-clipper-${TAG}.zip\`，在 \`chrome://extensions/\` 开启开发者模式后「加载已解压的扩展程序」，并在弹窗填入设置页「外部接入」中的 API Token。
+
+          ### 本版亮点
+          - **原生桌面体验**：无边框暖暗色纸张窗口（\`hiddenInset\`）、\`⌘\\\` 专注模式、菜单栏常驻新月托盘（\`⌘Q\` 退出）
+          - **系统级全局快捷键**：\`⌘⇧R\` 随时唤起语音倾诉舱，\`⌘⇧D\` 将剪贴板一键存入今晚日记
+          - **macOS Keychain 加密**：Gemini API Key 通过 \`safeStorage\` 加密保存在本机钥匙串
+          - **无损 Day One 导入与手动拆分**：支持原生文件对话框 / 拖拽 \`.json\` / \`.zip\`，随时一键还原
+          - **外部 AI 接入**：内嵌 \`127.0.0.1:3847\` 回环网桥（MCP HTTP + Ingest API）与 \`dearday-mcp\` stdio 模式
+          EOF
+
+          ASSETS=()
+          for f in release/*.dmg release/*-mac.zip release/dearday-web-clipper-*.zip; do
+            if [ -f "$f" ]; then
+              ASSETS+=("$f")
+            fi
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG..."
+            gh release edit "$TAG" --title "DearDay ${TAG}" --notes-file release-notes.md
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            echo "Creating new release $TAG..."
+            gh release create "$TAG" "${ASSETS[@]}" --title "DearDay ${TAG}" --notes-file release-notes.md
+          fi
