@@ -1,4 +1,4 @@
-name: Build & Release macOS
+name: Build & Release Desktop Apps
 
 on:
   push:
@@ -16,10 +16,37 @@ permissions:
   contents: write
 
 jobs:
-  release-mac:
-    runs-on: macos-latest
+  build:
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS-arm64
+            os: macos-latest
+            build_cmd: npx electron-builder --mac --arm64 --publish never
+            artifact_name: dearday-macos-arm64
+            upload_path: |
+              release/*.dmg
+              release/*-mac.zip
+          - label: macOS-x64
+            os: macos-15-intel
+            build_cmd: npx electron-builder --mac --x64 --publish never
+            artifact_name: dearday-macos-x64
+            upload_path: |
+              release/*.dmg
+              release/*-mac.zip
+          - label: Windows-x64
+            os: windows-latest
+            build_cmd: npx electron-builder --win --x64 --publish never
+            artifact_name: dearday-windows-x64
+            upload_path: |
+              release/*-setup.exe
+              release/*-win-x64.zip
 
     steps:
       - name: Checkout repository
@@ -30,6 +57,38 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Electron app
+        run: npm run build
+
+      - name: Package installer (${{ matrix.label }})
+        run: ${{ matrix.build_cmd }}
+
+      - name: List generated artifacts
+        shell: bash
+        run: ls -lh release/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.upload_path }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Resolve release tag
         id: meta
@@ -42,24 +101,17 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: ${TAG}"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build Electron app
-        run: npm run build
-
-      - name: Package macOS DMG & ZIP (arm64)
-        run: npx electron-builder --mac --arm64 --publish never
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
 
       - name: Package Chrome extension
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          mkdir -p release
-          (cd extensions/web-clipper && zip -r "../../release/dearday-web-clipper-${TAG}.zip" . -x "*.DS_Store")
-          ls -lh release/
+          (cd extensions/web-clipper && zip -r "../../dist-assets/dearday-web-clipper-${TAG}.zip" . -x "*.DS_Store")
+          ls -lh dist-assets/
 
       - name: Publish or overwrite GitHub Release
         env:
@@ -67,29 +119,33 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           cat <<EOF > release-notes.md
-          ## DearDay ${TAG} — macOS 深夜私密日记桌面客户端
+          ## DearDay ${TAG} — 深夜私密本地日记桌面客户端
 
-          基于 \`Electron + electron-vite + React 19 + TypeScript + better-sqlite3\` 构建的 macOS 本地优先私人日记桌面应用。
+          基于 \`Electron + electron-vite + React 19 + TypeScript + better-sqlite3\` 构建的本地优先私人日记桌面应用，支持 **macOS（Apple Silicon & Intel）** 与 **Windows（x64）**。
 
-          ### 下载与安装（Apple Silicon MacBook Pro）
-          - 下载下方 \`DearDay-*-arm64.dmg\`，打开后将 **DearDay** 拖入 \`Applications\` 即可使用。
-          - 由于 GitHub Actions 构建未配置 Apple Developer ID 签名/公证，**首次打开**若提示“已损坏”或“无法验证开发者”，请在终端执行一次：
-            \`\`\`bash
-            xattr -cr /Applications/DearDay.app
-            \`\`\`
-            或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
-          - **Chrome / Arc / Edge 扩展**：解压附件 \`dearday-web-clipper-${TAG}.zip\`，在 \`chrome://extensions/\` 开启开发者模式后「加载已解压的扩展程序」，并在弹窗填入设置页「外部接入」中的 API Token。
+          ### 下载与安装
+
+          | 平台 | 安装包 |
+          | --- | --- |
+          | macOS (Apple Silicon, M1/M2/M3/M4) | \`DearDay-*-arm64.dmg\` / \`DearDay-*-arm64-mac.zip\` |
+          | macOS (Intel) | \`DearDay-*-x64.dmg\` / \`DearDay-*-mac.zip\` |
+          | Windows (x64) | \`DearDay-*-win-x64-setup.exe\` / \`DearDay-*-win-x64.zip\` |
+          | Chrome / Arc / Edge 扩展 | \`dearday-web-clipper-${TAG}.zip\` |
+
+          > 由于 GitHub Actions 构建未配置代码签名证书，首次打开时系统可能提示未验证开发者：
+          > - **macOS**：将 DearDay 拖入 \`Applications\` 后，在终端执行一次 \`xattr -cr /Applications/DearDay.app\`（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。
+          > - **Windows**：若 SmartScreen 弹窗提示，点击「更多信息 → 仍要运行」。
 
           ### 本版亮点
-          - **原生桌面体验**：无边框暖暗色纸张窗口（\`hiddenInset\`）、\`⌘\\\` 专注模式、菜单栏常驻新月托盘（\`⌘Q\` 退出）
-          - **系统级全局快捷键**：\`⌘⇧R\` 随时唤起语音倾诉舱，\`⌘⇧D\` 将剪贴板一键存入今晚日记
-          - **macOS Keychain 加密**：Gemini API Key 通过 \`safeStorage\` 加密保存在本机钥匙串
+          - **原生桌面体验**：无边框暖暗色纸张窗口、\`⌘\\\` 专注模式、托盘常驻（macOS \`⌘Q\` 退出）
+          - **系统级全局快捷键**：\`⌘⇧R\`（Windows 为 \`Ctrl+Shift+R\`）唤起语音倾诉舱，\`⌘⇧D\`（Windows 为 \`Ctrl+Shift+D\`）剪贴板一键存入今晚日记
+          - **系统钥匙串加密**：Gemini API Key 通过 \`safeStorage\` 加密保存在本机
           - **无损 Day One 导入与手动拆分**：支持原生文件对话框 / 拖拽 \`.json\` / \`.zip\`，随时一键还原
           - **外部 AI 接入**：内嵌 \`127.0.0.1:3847\` 回环网桥（MCP HTTP + Ingest API）与 \`dearday-mcp\` stdio 模式
           EOF
 
           ASSETS=()
-          for f in release/*.dmg release/*-mac.zip release/dearday-web-clipper-*.zip; do
+          for f in dist-assets/*; do
             if [ -f "$f" ]; then
               ASSETS+=("$f")
             fi

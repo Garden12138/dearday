@@ -44,3 +44,19 @@ dmg:
     width: 540
     height: 380
   artifactName: "${productName}-${version}-${arch}.${ext}"
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: "${productName}-${version}-win-${arch}-setup.${ext}"
