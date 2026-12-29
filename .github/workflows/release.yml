@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create or overwrite"
         required: true
-        default: "v0.1.0"
+        default: "v1.2.0"
         type: string
 
 permissions:
@@ -28,20 +28,26 @@ jobs:
         include:
           - label: macOS-arm64
             os: macos-latest
+            arch: arm64
+            expected_macho: arm64
             build_cmd: npx electron-builder --mac --arm64 --publish never
             artifact_name: dearday-macos-arm64
             upload_path: |
-              release/*.dmg
-              release/*-mac.zip
+              release/*-arm64.dmg
+              release/*-arm64-mac.zip
           - label: macOS-x64
             os: macos-15-intel
+            arch: x64
+            expected_macho: x86_64
             build_cmd: npx electron-builder --mac --x64 --publish never
             artifact_name: dearday-macos-x64
             upload_path: |
-              release/*.dmg
-              release/*-mac.zip
+              release/*-x64.dmg
+              release/*-x64-mac.zip
           - label: Windows-x64
             os: windows-latest
+            arch: x64
+            expected_macho: ""
             build_cmd: npx electron-builder --win --x64 --publish never
             artifact_name: dearday-windows-x64
             upload_path: |
@@ -74,6 +80,55 @@ jobs:
         shell: bash
         run: ls -lh release/
 
+      - name: Verify macOS installers and architecture
+        if: startsWith(matrix.label, 'macOS-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED="${{ matrix.expected_macho }}"
+          ARCH="${{ matrix.arch }}"
+
+          echo "Checking expected DMG/ZIP files exist for ${ARCH}..."
+          DMG_COUNT=$(find release -maxdepth 1 -name "*-${ARCH}.dmg" | wc -l | tr -d ' ')
+          ZIP_COUNT=$(find release -maxdepth 1 -name "*-${ARCH}-mac.zip" | wc -l | tr -d ' ')
+          if [ "$DMG_COUNT" -ne 1 ] || [ "$ZIP_COUNT" -ne 1 ]; then
+            echo "ERROR: Expected exactly 1 DMG and 1 ZIP for ${ARCH}, got DMG=${DMG_COUNT}, ZIP=${ZIP_COUNT}"
+            ls -la release/
+            exit 1
+          fi
+
+          for f in release/*.dmg; do
+            echo "Verifying DMG: $f"
+            hdiutil verify "$f"
+          done
+
+          for f in release/*.zip; do
+            echo "Verifying ZIP: $f"
+            unzip -tq "$f"
+          done
+
+          APP_BIN=$(find release -maxdepth 5 -path "*.app/Contents/MacOS/DearDay" -type f | head -n 1)
+          if [ -z "$APP_BIN" ]; then
+            echo "ERROR: Could not locate DearDay.app binary in release/"
+            exit 1
+          fi
+          ACTUAL_ARCH=$(lipo -archs "$APP_BIN")
+          echo "App binary ($APP_BIN) arch: ${ACTUAL_ARCH} (expected: ${EXPECTED})"
+          if [[ " ${ACTUAL_ARCH} " != *" ${EXPECTED} "* ]]; then
+            echo "ERROR: App binary architecture mismatch!"
+            exit 1
+          fi
+
+          SQLITE_NODE=$(find release -name "better_sqlite3.node" -type f | head -n 1)
+          if [ -n "$SQLITE_NODE" ]; then
+            SQLITE_ARCH=$(lipo -archs "$SQLITE_NODE")
+            echo "better_sqlite3.node ($SQLITE_NODE) arch: ${SQLITE_ARCH} (expected: ${EXPECTED})"
+            if [[ " ${SQLITE_ARCH} " != *" ${EXPECTED} "* ]]; then
+              echo "ERROR: better_sqlite3.node architecture mismatch!"
+              exit 1
+            fi
+          fi
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -101,11 +156,31 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: ${TAG}"
 
-      - name: Download all platform artifacts
+      - name: Download all platform artifacts (isolated per artifact)
         uses: actions/download-artifact@v4
         with:
-          path: dist-assets
-          merge-multiple: true
+          path: downloaded-artifacts
+          merge-multiple: false
+
+      - name: Collect artifacts serially with collision check
+        run: |
+          set -euo pipefail
+          mkdir -p dist-assets
+          echo "Downloaded artifact layout:"
+          find downloaded-artifacts -type f | sort
+
+          while IFS= read -r -d '' src; do
+            base=$(basename "$src")
+            dest="dist-assets/${base}"
+            if [ -e "$dest" ]; then
+              echo "ERROR: Duplicate artifact filename detected: ${base} (from ${src})"
+              exit 1
+            fi
+            cp -p "$src" "$dest"
+          done < <(find downloaded-artifacts -type f -print0 | sort -z)
+
+          echo "Collected assets:"
+          ls -lh dist-assets/
 
       - name: Package Chrome extension
         run: |
@@ -128,7 +203,7 @@ jobs:
           | 平台 | 安装包 |
           | --- | --- |
           | macOS (Apple Silicon, M1/M2/M3/M4) | \`DearDay-*-arm64.dmg\` / \`DearDay-*-arm64-mac.zip\` |
-          | macOS (Intel) | \`DearDay-*-x64.dmg\` / \`DearDay-*-mac.zip\` |
+          | macOS (Intel) | \`DearDay-*-x64.dmg\` / \`DearDay-*-x64-mac.zip\` |
           | Windows (x64) | \`DearDay-*-win-x64-setup.exe\` / \`DearDay-*-win-x64.zip\` |
           | Chrome / Arc / Edge 扩展 | \`dearday-web-clipper-${TAG}.zip\` |
 
