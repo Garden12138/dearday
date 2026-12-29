@@ -67,6 +67,10 @@ export function getExportsMarkdownDir(): string {
   return path.join(getDataDir(), "exports_markdown");
 }
 
+export function getBackupsDir(): string {
+  return path.join(getDataDir(), "backups");
+}
+
 export function ensureDataDirs(): string {
   const root = getDataDir();
   for (const dir of [
@@ -75,6 +79,7 @@ export function ensureDataDirs(): string {
     getMediaDir(),
     getImportsBackupDir(),
     getExportsMarkdownDir(),
+    getBackupsDir(),
   ]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -85,6 +90,16 @@ export function ensureDataDirs(): string {
 
 export function resolveSafeAudioPath(relPath: string): string | null {
   const base = path.resolve(getAudiosDir());
+  const normalized = decodeURIComponent(relPath).replace(/^\/+/, "");
+  const target = path.resolve(base, normalized);
+  if (!target.startsWith(base + path.sep) && target !== base) {
+    return null;
+  }
+  return target;
+}
+
+export function resolveSafeMediaPath(relPath: string): string | null {
+  const base = path.resolve(getMediaDir());
   const normalized = decodeURIComponent(relPath).replace(/^\/+/, "");
   const target = path.resolve(base, normalized);
   if (!target.startsWith(base + path.sep) && target !== base) {

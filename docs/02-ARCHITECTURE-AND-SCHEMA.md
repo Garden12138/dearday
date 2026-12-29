@@ -11,7 +11,7 @@
 | **进程通信层** | **Typed Electron IPC (`ipcMain.handle` + `contextBridge`)** | 开启 `contextIsolation: true`，渲染进程通过强类型的 `window.dearday.*` 安全调用主进程数据库与 AI 能力，并实时监听外部 MCP 入库推送事件。 |
 | **本地数据库** | **SQLite (`better-sqlite3` + Drizzle ORM)** | 运行于 Electron 主进程，零外部依赖、单文件落盘、支持 WAL 高并发读写，备份仅需拷贝单个文件。 |
 | **向量检索** | **SQLite `BLOB` (`Float32Array`) + 主进程内存余弦相似度** | 600～10,000 篇日记的 768 维向量仅占约 2MB～30MB，Node 主进程内精确计算耗时 `< 3ms`，无需安装任何外部向量数据库。 |
-| **AI SDK** | **`@google/genai` (官方 Google Gen AI SDK)** | 在主进程直接读取本地录音文件调用 Gemini 多模态音频接口、Structured Outputs（严格 JSON Schema 输出）及文本 Embedding。 |
+| **统一 AI 网关** | **`@google/genai` + 原生 OpenAI 兼容 / Anthropic HTTP 适配器** | 统一封装多模型服务商（重点内置 **阿里云百炼 DashScope**、**Google Gemini**、**OpenAI**、**Anthropic Claude**、DeepSeek / OpenRouter 及任意自定义接口），支持实时拉取 `/models` 最新模型列表、自定义模型 ID 及按场景指派模型。 |
 | **MCP 与本地网桥** | **`@modelcontextprotocol/sdk` + 主进程内嵌 Loopback HTTP (`127.0.0.1:3847`)** | 桌面应用启动后在后台监听 `127.0.0.1:3847`，同时服务本地 Streamable HTTP MCP 与浏览器 Gemini/ChatGPT 一键存入请求；也提供独立 `stdio` MCP 入口。 |
 | **天气与地理** | **Open-Meteo API（免费免 Key）** | 支持获取写日记当晚的实时天气，也支持通过 `archive-api.open-meteo.com` 为手动拆分出的历史日期补齐真实天气。 |
 
@@ -167,7 +167,9 @@ CREATE TABLE app_settings (
     updated_at INTEGER NOT NULL
 );
 -- 预置 key 示例:
+-- 'onboarding_completed': true | false (控制首次启动三步向导)
 -- 'day_cutoff_hour': 4 (凌晨 4 点切日)
+-- 'ai_providers_config': 多服务商加密密钥、Base URL 与按功能模型分配配置
 -- 'style_anchor_entry_ids': ["id1", "id2", ...] (用于文风克隆的 5~8 篇代表性亲笔日记 ID)
 -- 'ingest_api_token': "dd_local_xxxxxx" (本地网页剪藏与外部 HTTP 写入鉴权 Token)
 -- 'default_location': { locality: "...", lat: ..., lng: ... }
@@ -221,6 +223,35 @@ Day One `Journal.json` 单条结构映射规则：
 3. 重新聚合更新 $A$ 的 `first_mentioned_date`、`last_mentioned_date` 与去重日记篇数 `mention_count`，删除人物 $B$。
 4. 后续新日记提取出 `"老妈"` 时，先匹配所有 `people.canonical_name` 及 `aliases_json`，直接命中人物 $A$。
 
+### 4.6 统一多服务商 AI 网关与「阿里云百炼」深度适配规范
+
+严禁在业务代码中硬编码单一厂商或低版本模型常量，所有 AI 调用统一收口至 `src/main/services/ai/gateway.ts`：
+
+1. **内置服务商预设与协议分类**：
+   * **`bailian`（阿里云百炼 · DashScope，一级重点支持）**：
+     * 协议：`openai_compatible`。
+     * 默认 Base URL：`https://dashscope.aliyuncs.com/compatible-mode/v1`（允许用户修改为专属业务空间地址如 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` 或新加坡国际站 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`，并兼容环境变量 `DASHSCOPE_API_KEY`）。
+     * 推荐最新模型预设（同时支持在线拉取与手输任意新模型 ID）：
+       * 旗舰写作/文风成稿：`qwen-max-latest`、`qwen-plus-latest`（及账号拉取出的最新 `qwen3.x-max` / `qwen3.x-plus` / `deepseek-v3` 等）；
+       * 轻量快速整理：`qwen-turbo-latest` / `qwen-flash` / `qwen-plus-latest`；
+       * 全模态语音理解：`qwen-omni-turbo`（或最新 `qwen3.5-omni-flash` / `qwen3.8-omni-flash`）；
+       * 文本向量：`text-embedding-v4`、`text-embedding-v3`（支持传入 `dimensions: 1024` 或 `768`）。
+   * **`gemini`（Google Gemini）**：使用 `@google/genai`（支持自定义 Base URL），预设包含最新高阶模型（如 `gemini-3.1-pro-preview`、`gemini-3-flash-preview`、`gemini-2.5-pro`、`gemini-2.5-flash`、`gemini-embedding-001`）并支持 `ai.models.list()` 在线拉取全部最新模型。
+   * **`openai` / `deepseek` / `openrouter` / `siliconflow` / `custom_openai`**：标准 OpenAI 兼容协议（`/chat/completions`、`/models`、`/embeddings`、`/audio/transcriptions`）。
+   * **`anthropic`（Claude）**：标准 `/v1/messages` 与 `/v1/models` 协议。
+   * **密钥安全**：每个服务商的 API Key 独立通过 Electron `safeStorage` 加密存储，切换服务商不丢失已填密钥。
+
+2. **跨服务商语音成稿兼容机制（关键避坑设计）**：
+   * **统一 `16kHz 单声道 WAV` 音频转换**：浏览器 `MediaRecorder` 默认录制的 `.webm` 格式在阿里云百炼 `Qwen-Omni` 与 OpenAI `input_audio` 接口中不受支持（它们要求 `wav` 或 `mp3`）。因此渲染进程在结束录音时，利用 Web Audio `AudioContext.decodeAudioData` 在纯前端将音频重采样编码为标准 **`16kHz 16-bit PCM .wav`** 发送给主进程落盘，从而 100% 原生兼容阿里云百炼、Gemini 与 OpenAI！
+   * **阿里云百炼 `Qwen-Omni` 调用细节**：调用百炼 Omni 模型传入 `input_audio: { data: "data:;base64,<wavBase64>", format: "wav" }` 时，**必须开启 `stream: true`** 并在主进程拼接流式文本块（百炼 Omni 模型强制要求流式模式）。
+   * **单步成稿 vs 双步接力成稿自动路由**：
+     * 若用户选定的语音模型本身支持多模态音频对话（如阿里云百炼 `qwen-omni-*`、Google `gemini-*`、OpenAI `gpt-4o-audio-*`）：若语音模型与日记成稿模型相同，直接**单次调用**一步输出日记与逐字稿；
+     * 若用户希望“用百炼 Omni / Whisper 听音识字 + 用 `qwen-max` / `Claude` / `DeepSeek` 等纯文本旗舰模型润色成稿”：网关自动执行**「Step 1 音频提取精准逐字稿 -> Step 2 主力写作模型按 600 天个人文风成稿」**双步流水线，让任何纯文本顶级大模型都能完美支持睡前语音写日记！
+
+3. **结构化 JSON 输出与向量维度安全**：
+   * Gemini 走原生 `responseSchema`；阿里云百炼及 OpenAI 兼容模型将 JSON 字段约束注入 Prompt，配合鲁棒的 JSON 代码块解析器提取结果（兼容思考模型或流式 Omni 输出）。
+   * 向量检索时按当前 `entry_embeddings.dimensions === queryVector.length` 匹配计算余弦相似度；当用户切换了不同向量模型时，界面温和提示可一键重新整理历史记忆索引。
+
 ---
 
 ## 5. 桌面端原生系统集成与外部 AI 接入层规范
@@ -264,3 +295,79 @@ Day One `Journal.json` 单条结构映射规则：
   2. **`get_recent_diaries`**：读取最近 `days` 天（默认 7 天，最大 30 天）的日记内容与心境，帮助 AI 在睡前聊天时了解近期生活脉络。参数：`{ days?: number }`
   3. **`search_memories`**：在过去 600+ 天的日记库中进行语义向量 + 关键词混合搜索。参数：`{ query: string, limit?: number }`
   4. **`get_person_memories`**：查询某个重要人物/朋友在过往日记中的出现时间线与故事摘要。参数：`{ name: string, limit?: number }`
+
+
+---
+
+## 6. V1.2 新增：完整数据备份恢复与年度回望
+
+### 6.1 `.dearday` 备份包格式
+
+`.dearday` 本质为 zip 包，由 `src/main/services/backup.ts` 生成与解析：
+
+```text
+<备份文件>.dearday
+├── manifest.json      # format / formatVersion / appVersion / schemaVersion / createdAt / sourceDevice /
+│                      # encrypted / includesAudio / includesSecrets / stats / files[{path, sha256, bytes}]
+├── dearday.db         # 由 better-sqlite3 db.backup() 或 VACUUM INTO 生成的一致性快照
+├── audios/            # 可选
+├── imports_backup/    # Day One 原始导入备份
+└── secrets.enc        # 可选，仅在设置备份密码时允许：各服务商 AI 密钥（以备份密码加密）
+```
+
+* **加密**：启用备份密码时，`scrypt(password, salt)` 派生 256 位密钥，`AES-256-GCM` 流式加密 zip 内容（manifest 的预览字段 `sourceDevice / createdAt / stats / encrypted` 以明文头部保留，便于恢复前预览；其余全部加密）。
+* **密钥迁移**：`safeStorage` 加密结果与本机钥匙串绑定，不可跨机解密。导出时用本机 `safeStorage` 解密 → 用备份密码加密写入 `secrets.enc`；恢复时反向操作后用新机 `safeStorage` 重新加密写入 `app_settings`。
+* **不迁移的本机专属项**：数据目录路径、MCP 配置中的本机可执行文件路径、本地网桥 Token（恢复后重新生成）。
+* **校验与版本**：恢复前逐文件校验 sha256；`schemaVersion` 低于当前 → 恢复后执行迁移；高于当前 → 拒绝恢复。
+
+### 6.2 恢复流程与合并规则
+
+1. 暂停 `batch-queue`、暂停 `loopbackServer` 写入与 MCP 写入、关闭数据库连接。
+2. **替换模式**：先将当前数据导出为 `~/.dearday/backups/恢复前自动备份-<时间>.dearday`，再解包覆盖数据库与录音目录。
+3. **合并模式**：将备份数据库以只读方式 `ATTACH` 到当前连接，在单个事务中按规则合并：
+   * `entries` 按 `id` 匹配，`updated_at` 新者胜出；
+   * `raw_imports` 按 `external_uuid` 去重；
+   * `people` 先按 `id`、再按 `canonical_name` / `aliases_json` 匹配，`person_mentions` 重新指向本地人物后调用 `recalculatePersonStats`；
+   * `entry_embeddings` 随日记合并，维度与当前向量模型不一致的日记标记 `ai_processed_status = 'pending'`；
+   * `entry_echoes` 不合并；
+   * `year_reviews` 同年份 `generated_at` 新者胜出；
+   * `app_settings` 不覆盖本地，仅在本地写作风格为空时采用备份值；
+   * 录音同路径同 sha256 跳过，同路径不同内容重命名后加入并更新对应 `audio_rel_path`。
+4. 重新打开数据库 → 运行迁移 → 恢复队列与网桥 → 通知渲染进程整体刷新。
+
+### 6.3 新增 `year_reviews` 表
+
+```sql
+CREATE TABLE year_reviews (
+    year INTEGER PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'draft',          -- 'draft' | 'final'
+    range_end_date TEXT NOT NULL,                  -- 统计截止日期 YYYY-MM-DD
+    stats_json TEXT NOT NULL,                      -- 本地统计结果
+    ai_json TEXT,                                  -- monthlyDigests / yearMoodWord / keywords / highlights / quote / lowPeriod / letter
+    letter_to_next_year TEXT,                      -- 用户写给明年的话
+    model_used TEXT,
+    generator_version INTEGER NOT NULL DEFAULT 1,
+    generated_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+```
+
+### 6.4 年度统计（`src/main/services/year-review.ts`，纯本地 SQL）
+
+以 `logical_date LIKE '<year>-%'` 为范围（当年预览截止到今天）计算：
+
+* **规模**：夜数（不同 `logical_date` 数）、篇数、总字数（去空白字符数）、最长一篇、录音总时长（`audio_duration_sec` 求和）。
+* **时间习惯**：按 `recorded_at` 本地小时分布求众数时段；最晚一次落笔取「本地时间 00:00–04:00 中最晚」那一篇；星期分布。
+* **坚持**：按日期排序计算最长连续记录区间；生成 365 格热力图数据。
+* **心情**：按月统计 `mood_category` 占比与众数、`mood_label` 词频 Top 3；低谷期判定为连续 ≥ 7 天以 `melancholy / anxious / tired` 为主的区间。
+* **人物**：`person_mentions` 按人物去重日记数 Top 5、当年首次出现的新人物、与每位 Top 人物的首末篇日期。
+* **足迹与天气**：`location_json.locality` 去重城市数、`weather_json.icon = 'rain'` 篇数、最低温一夜。
+* **对比**：若上一年有数据，计算夜数 / 字数 / 主心境对比，以及「去年今天 vs 今年今天」。
+
+### 6.5 年度 AI 生成与防编造校验
+
+1. **按月提炼**：每月日记按日期排序、每篇截断前 600 字，经统一 AI 网关以「日常快速整理」模型调用 `03-AI-PROMPTS.md` 第 7 节提示词，结果缓存到 `ai_json.monthlyDigests[month]`，重新生成时只补缺失月份。
+2. **候选预选**：本地按「星标 > 字数 > 情绪强度 > 人物数」选出约 30 篇候选（id + 日期 + 前 300 字）。
+3. **年度汇总**：以「主力写作模型」调用第 8 节提示词，输入月度摘要 + 统计数字 + 候选，输出结构化 JSON。
+4. **逐字校验**：`highlights[].quote`、`quote.text`、`low_period.quote` 必须满足 `normalize(entry.content).includes(normalize(quote))`（`normalize` 去除全部空白），且 `entry_id` 必须属于候选集合；不通过的条目直接丢弃。
+5. 生成结束写入 `year_reviews`；已过去的年份置为 `final`，之后该年新增或拆分出的日记只触发「可重新生成」提示，不自动改写。

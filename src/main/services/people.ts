@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import { desc, eq } from "drizzle-orm";
-import { createGeminiClient, GEMINI_FLASH_MODEL } from "./ai/client";
+import { generateStructuredJson } from "./ai/gateway";
 import {
+  PEOPLE_MOOD_JSON_HINT,
   PEOPLE_MOOD_RESPONSE_SCHEMA,
   PEOPLE_MOOD_SYSTEM_PROMPT,
 } from "./ai/prompts";
@@ -267,7 +268,7 @@ export function upsertMentionsForEntry(
   tx();
 }
 
-export async function extractPeopleAndMoodWithGemini(entryId: string): Promise<{
+export async function extractPeopleAndMood(entryId: string): Promise<{
   moodLabel: string;
   moodCategory: MoodCategory;
   mentionCount: number;
@@ -275,7 +276,6 @@ export async function extractPeopleAndMoodWithGemini(entryId: string): Promise<{
   const entry = getEntryById(entryId);
   if (!entry) throw new Error("未找到日记");
 
-  const ai = createGeminiClient();
   const paragraphs = entry.content
     .split(/\n{2,}/)
     .map((p) => p.trim())
@@ -284,18 +284,7 @@ export async function extractPeopleAndMoodWithGemini(entryId: string): Promise<{
     .map((p, idx) => `[段落 ${idx}] ${p}`)
     .join("\n\n");
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_FLASH_MODEL,
-    contents: `日记日期：${entry.logicalDate}\n\n${numberedContent}`,
-    config: {
-      systemInstruction: PEOPLE_MOOD_SYSTEM_PROMPT,
-      temperature: 0.15,
-      responseMimeType: "application/json",
-      responseSchema: PEOPLE_MOOD_RESPONSE_SCHEMA,
-    },
-  });
-
-  const parsed = JSON.parse(response.text || "{}") as {
+  const { data: parsed } = await generateStructuredJson<{
     mood_label?: string;
     mood_category?: MoodCategory;
     mentions?: Array<{
@@ -304,7 +293,14 @@ export async function extractPeopleAndMoodWithGemini(entryId: string): Promise<{
       context_snippet: string;
       sentiment: MentionSentiment;
     }>;
-  };
+  }>({
+    task: "fast",
+    systemInstruction: PEOPLE_MOOD_SYSTEM_PROMPT,
+    userPrompt: `日记日期：${entry.logicalDate}\n\n${numberedContent}`,
+    geminiSchema: PEOPLE_MOOD_RESPONSE_SCHEMA,
+    jsonFormatHint: PEOPLE_MOOD_JSON_HINT,
+    temperature: 0.15,
+  });
 
   const moodLabel = (parsed.mood_label || entry.moodLabel || "平静").trim();
   const moodCategory: MoodCategory =

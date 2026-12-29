@@ -3,9 +3,10 @@ import fs from "fs";
 import path from "path";
 import AdmZip from "adm-zip";
 import { eq } from "drizzle-orm";
-import { createGeminiClient, GEMINI_FLASH_MODEL } from "./ai/client";
+import { formatSlotLabel, generateStructuredJson } from "./ai/gateway";
 import {
   buildMultiDayUserPrompt,
+  MULTI_DAY_JSON_HINT,
   MULTI_DAY_RESPONSE_SCHEMA,
   MULTI_DAY_SYSTEM_PROMPT,
 } from "./ai/prompts";
@@ -18,7 +19,11 @@ import {
 import { entries, getDb, getSqlite, rawImports } from "../db";
 import { getAllExistingLogicalDates, getEntryById } from "./entries";
 import { ensureDataDirs, getImportsBackupDir } from "./paths";
-import { getDayCutoffHour, getGeminiApiKey } from "./settings";
+import {
+  getDayCutoffHour,
+  isProviderConfigured,
+  resolveTaskSlot,
+} from "./settings";
 import type {
   DayOneCutoffMode,
   DayOneImportResult,
@@ -500,20 +505,20 @@ export async function scanMultiDayEntries(options?: {
     }
   }
 
-  const apiKey = getGeminiApiKey();
-  const useGemini = Boolean(apiKey);
+  const fastSlot = resolveTaskSlot("fast");
+  const useAi = Boolean(fastSlot && isProviderConfigured(fastSlot.providerId));
+  const allowFallback = options?.allowHeuristicFallback ?? true;
 
-  if (!useGemini && !options?.allowHeuristicFallback) {
+  if (!useAi && !allowFallback) {
     throw new Error(
-      "尚未配置 Gemini API Key。请前往「AI 与文风」填写 Key，或选择「无 Key 本地规则预筛」。"
+      "尚未配置 AI 模型，请前往「设置 → AI 模型」连接任意服务商。"
     );
   }
 
   const flaggedEntries: ScanMultiDayResult["flaggedEntries"] = [];
   const errors: string[] = [];
 
-  if (useGemini) {
-    const ai = createGeminiClient(apiKey!);
+  if (useAi && fastSlot) {
     const concurrency = 3;
     for (let i = 0; i < candidates.length; i += concurrency) {
       const batch = candidates.slice(i, i + concurrency);
@@ -532,24 +537,21 @@ export async function scanMultiDayEntries(options?: {
               cleanEntryText: entry.content,
             });
 
-            const response = await ai.models.generateContent({
-              model: GEMINI_FLASH_MODEL,
-              contents: userPrompt,
-              config: {
-                systemInstruction: MULTI_DAY_SYSTEM_PROMPT,
-                temperature: 0.1,
-                responseMimeType: "application/json",
-                responseSchema: MULTI_DAY_RESPONSE_SCHEMA,
-              },
-            });
-
-            const parsed = JSON.parse(response.text || "{}") as {
+            const { data: parsed } = await generateStructuredJson<{
               is_multi_day: boolean;
               confidence: number;
               reason: string;
               time_clues: string[];
               suggested_dates: string[];
-            };
+            }>({
+              task: "fast",
+              overrideSlot: fastSlot,
+              systemInstruction: MULTI_DAY_SYSTEM_PROMPT,
+              userPrompt,
+              geminiSchema: MULTI_DAY_RESPONSE_SCHEMA,
+              jsonFormatHint: MULTI_DAY_JSON_HINT,
+              temperature: 0.1,
+            });
 
             if (parsed.is_multi_day) {
               const hint: MultiDayHint = {
@@ -564,7 +566,7 @@ export async function scanMultiDayEntries(options?: {
                       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
                   : [],
                 precedingMissingDates: missingDates,
-                detector: "gemini",
+                detector: "ai",
               };
 
               db.update(entries)
@@ -617,7 +619,8 @@ export async function scanMultiDayEntries(options?: {
   return {
     scannedCount: candidates.length,
     flaggedCount: flaggedEntries.length,
-    detector: useGemini ? "gemini" : "heuristic",
+    detector: useAi ? "ai" : "heuristic",
+    usedModelLabel: useAi && fastSlot ? formatSlotLabel(fastSlot) : undefined,
     flaggedEntries,
     errors,
   };

@@ -1,27 +1,21 @@
 import fs from "fs";
 import path from "path";
 import { eq } from "drizzle-orm";
-import {
-  createGeminiClient,
-  GEMINI_FLASH_MODEL,
-  GEMINI_PRO_MODEL,
-} from "./ai/client";
+import { processVoiceToDiary } from "./ai/gateway";
 import {
   buildVoiceDiarySystemPrompt,
   buildVoiceDiaryUserPrompt,
-  VOICE_DIARY_RESPONSE_SCHEMA,
 } from "./ai/prompts";
 import { getLocalPartsInTimeZone, getWeekdayCN } from "@shared/date-utils";
 import { getDb, people } from "../db";
 import { ensureDataDirs, getAudiosDir, resolveSafeAudioPath } from "./paths";
 import { getStyleContextForVoice } from "./style-profile";
-import type {
-  MentionSentiment,
-  MoodCategory,
-  VoiceDiaryResult,
-} from "@shared/types";
+import type { VoiceDiaryResult } from "@shared/types";
 
 const MIME_TO_EXT: Record<string, string> = {
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
   "audio/webm": "webm",
   "audio/ogg": "ogg",
   "audio/mp4": "m4a",
@@ -29,17 +23,17 @@ const MIME_TO_EXT: Record<string, string> = {
   "audio/m4a": "m4a",
   "audio/mpeg": "mp3",
   "audio/mp3": "mp3",
-  "audio/wav": "wav",
-  "audio/x-wav": "wav",
   "audio/aac": "aac",
 };
 
 export function inferAudioMimeType(
   filePath: string,
-  fallback = "audio/webm"
+  fallback = "audio/wav"
 ): string {
   const ext = path.extname(filePath).toLowerCase().replace(".", "");
   switch (ext) {
+    case "wav":
+      return "audio/wav";
     case "webm":
       return "audio/webm";
     case "ogg":
@@ -49,8 +43,6 @@ export function inferAudioMimeType(
       return "audio/mp4";
     case "mp3":
       return "audio/mpeg";
-    case "wav":
-      return "audio/wav";
     case "aac":
       return "audio/aac";
     default:
@@ -64,8 +56,8 @@ export function saveAudioBuffer(
   logicalDate: string
 ): { audioRelPath: string; absolutePath: string } {
   ensureDataDirs();
-  const baseMime = mimeType.split(";")[0].trim().toLowerCase();
-  const ext = MIME_TO_EXT[baseMime] || "webm";
+  const baseMime = (mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
+  const ext = MIME_TO_EXT[baseMime] || "wav";
 
   const ym = logicalDate.slice(0, 7) || new Date().toISOString().slice(0, 7);
   const now = new Date();
@@ -105,7 +97,6 @@ export async function transcribeAndStyleVoice(params: {
   mimeType?: string;
   logicalDate: string;
   timezone?: string;
-  modelChoice?: "flash" | "pro";
 }): Promise<VoiceDiaryResult> {
   const absPath = resolveSafeAudioPath(params.audioRelPath);
   if (!absPath || !fs.existsSync(absPath)) {
@@ -113,7 +104,6 @@ export async function transcribeAndStyleVoice(params: {
   }
 
   const audioBuffer = fs.readFileSync(absPath);
-  const base64Audio = audioBuffer.toString("base64");
   const cleanMime = (params.mimeType || inferAudioMimeType(absPath))
     .split(";")[0]
     .trim();
@@ -146,6 +136,8 @@ export async function transcribeAndStyleVoice(params: {
 
   const tz = params.timezone || "Asia/Shanghai";
   const localParts = getLocalPartsInTimeZone(new Date(), tz);
+  const weekdayCn = getWeekdayCN(params.logicalDate);
+
   const systemPrompt = buildVoiceDiarySystemPrompt({
     userStyleGuide: styleGuide,
     fewShotExamples,
@@ -153,61 +145,23 @@ export async function transcribeAndStyleVoice(params: {
   const userPrompt = buildVoiceDiaryUserPrompt({
     localDatetime: localParts.localDateTimeStr,
     logicalDate: params.logicalDate,
-    weekdayCn: getWeekdayCN(params.logicalDate),
+    weekdayCn,
     knownPeopleNames: knownPeopleNames.slice(0, 40),
   });
 
-  const ai = createGeminiClient();
-  const model =
-    params.modelChoice === "pro" ? GEMINI_PRO_MODEL : GEMINI_FLASH_MODEL;
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            inlineData: {
-              mimeType: cleanMime,
-              data: base64Audio,
-            },
-          },
-          { text: userPrompt },
-        ],
-      },
-    ],
-    config: {
-      systemInstruction: systemPrompt,
-      temperature: 0.4,
-      responseMimeType: "application/json",
-      responseSchema: VOICE_DIARY_RESPONSE_SCHEMA,
-    },
+  const result = await processVoiceToDiary({
+    audioBuffer,
+    mimeType: cleanMime,
+    systemPrompt,
+    userPrompt,
+    localDatetime: localParts.localDateTimeStr,
+    logicalDate: params.logicalDate,
+    weekdayCn,
+    knownPeopleNames: knownPeopleNames.slice(0, 40),
   });
 
-  const parsed = JSON.parse(response.text || "{}") as {
-    diary_content: string;
-    raw_transcript: string;
-    mood_label: string;
-    mood_category: MoodCategory;
-    mentioned_people: Array<{
-      name: string;
-      context_snippet: string;
-      sentiment: MentionSentiment;
-    }>;
-  };
-
   return {
-    diaryContent: sanitizeNaturalDiaryProse(parsed.diary_content || ""),
-    rawTranscript: (parsed.raw_transcript || "").trim(),
-    moodLabel: (parsed.mood_label || "平静").trim(),
-    moodCategory: parsed.mood_category || "calm",
-    mentionedPeople: Array.isArray(parsed.mentioned_people)
-      ? parsed.mentioned_people.map((p) => ({
-          name: String(p.name || "").trim(),
-          contextSnippet: String(p.context_snippet || "").trim(),
-          sentiment: p.sentiment || "calm",
-        }))
-      : [],
+    ...result,
+    diaryContent: sanitizeNaturalDiaryProse(result.diaryContent),
   };
 }

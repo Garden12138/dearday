@@ -1,4 +1,5 @@
-import type { WeatherInfo } from "@shared/types";
+import { POPULAR_CITIES } from "@shared/ai-presets";
+import type { GeocodedCity, WeatherInfo } from "@shared/types";
 
 export function mapWmoCodeToWeather(
   code: number | null | undefined,
@@ -129,5 +130,74 @@ export async function fetchHistoricalWeather(
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Free city name geocoding (no API key required) with built-in popular city fallback.
+ */
+export async function searchCitiesByName(query: string): Promise<GeocodedCity[]> {
+  const q = query.trim();
+  if (!q) {
+    return POPULAR_CITIES.map((c) => ({
+      name: c.name,
+      country: c.country,
+      lat: c.lat,
+      lng: c.lng,
+    }));
+  }
+
+  const localHits: GeocodedCity[] = POPULAR_CITIES.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q.toLowerCase()) ||
+      c.country.toLowerCase().includes(q.toLowerCase())
+  ).map((c) => ({
+    name: c.name,
+    country: c.country,
+    lat: c.lat,
+    lng: c.lng,
+  }));
+
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+      q
+    )}&count=8&language=zh&format=json`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (!res.ok) return localHits;
+    const data = (await res.json()) as {
+      results?: Array<{
+        name: string;
+        admin1?: string;
+        country?: string;
+        latitude: number;
+        longitude: number;
+      }>;
+    };
+
+    const remote: GeocodedCity[] = (data.results || []).map((r) => ({
+      name: r.name,
+      admin1: r.admin1,
+      country: r.country,
+      lat: Number(r.latitude.toFixed(4)),
+      lng: Number(r.longitude.toFixed(4)),
+    }));
+
+    // Merge local matches first, then unique remote matches
+    const seen = new Set(localHits.map((c) => `${c.name}-${c.country || ""}`));
+    const merged = [...localHits];
+    for (const r of remote) {
+      const key = `${r.name}-${r.country || ""}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(r);
+      }
+    }
+    return merged.slice(0, 8);
+  } catch {
+    return localHits;
   }
 }

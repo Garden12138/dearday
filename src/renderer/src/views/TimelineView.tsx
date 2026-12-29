@@ -211,7 +211,7 @@ export function TimelineView({
               : "纸页还是干净的，等待你的第一个夜晚"}
           </p>
           <p className="mt-2 text-xs text-[var(--text-secondary)]">
-            你可以直接写下今晚的心情，或在「导入与设置 → 导入与备份」中无损导入你的 Day One 历史日记。
+            你可以直接写下今晚的心情，或在「日记工坊 → 导入旧日记」中原样搬入你的 Day One 旧日记。
           </p>
           <div className="mt-6 flex justify-center gap-3">
             <button
@@ -227,7 +227,7 @@ export function TimelineView({
             </button>
             <button
               type="button"
-              onClick={() => navigate({ view: "settings", tab: "data" })}
+              onClick={() => navigate({ view: "workshop", panel: "import" })}
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               导入 Day One 日记

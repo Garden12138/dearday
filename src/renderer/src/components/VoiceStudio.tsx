@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
   Check,
   FolderOpen,
   Loader2,
@@ -10,7 +11,15 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import type { MentionSentiment, MoodCategory } from "@shared/types";
+import { AI_PROVIDER_PRESETS } from "@shared/ai-presets";
+import type {
+  AiModelSlot,
+  MentionSentiment,
+  MoodCategory,
+} from "@shared/types";
+import { useDesktop } from "../context/DesktopContext";
+import { formatAcceleratorForMac } from "../utils/shortcuts";
+import { encodeBlobToWav16k } from "../utils/wavEncoder";
 
 export interface VoiceStudioOutput {
   audioRelPath: string;
@@ -33,10 +42,23 @@ interface VoiceStudioProps {
 
 type StudioState = "idle" | "recording" | "paused" | "processing";
 
+function canSlotHandleAudioDirectly(slot: AiModelSlot): boolean {
+  if (slot.providerId === "gemini") return true;
+  if (/whisper|transcribe/i.test(slot.model)) return false;
+  if (
+    slot.providerId === "bailian" ||
+    slot.providerId === "openai" ||
+    slot.providerId === "custom"
+  ) {
+    return /omni|audio/i.test(slot.model);
+  }
+  return false;
+}
+
 export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
+  const { settings, navigate } = useDesktop();
   const [state, setState] = useState<StudioState>("idle");
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [modelChoice, setModelChoice] = useState<"flash" | "pro">("flash");
   const [bars, setBars] = useState<number[]>(() => Array(24).fill(0.12));
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -50,6 +72,70 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  const hasAiConfigured = Boolean(settings?.ai.hasAnyConfiguredProvider);
+  const voiceSlot = settings?.ai.resolvedSlots.voice || null;
+  const writingSlot = settings?.ai.resolvedSlots.writing || null;
+
+  const getShortProviderLabel = (providerId: AiModelSlot["providerId"]) => {
+    if (providerId === "custom") {
+      return (
+        settings?.ai.providers.custom?.label ||
+        AI_PROVIDER_PRESETS.custom.shortLabel
+      );
+    }
+    return AI_PROVIDER_PRESETS[providerId]?.shortLabel || providerId;
+  };
+
+  const voiceModelBadge = (() => {
+    const voiceConfigured = Boolean(
+      voiceSlot?.model &&
+        settings?.ai.providers[voiceSlot.providerId]?.apiKeyConfigured
+    );
+    if (!voiceConfigured || !voiceSlot) {
+      return {
+        isUnconfigured: true,
+        label: "未配置语音模型 · 去设置",
+        title: "点击前往「设置 → AI 模型」配置语音识别服务商",
+      };
+    }
+
+    if (!writingSlot?.model) {
+      const voiceLabel = getShortProviderLabel(voiceSlot.providerId);
+      return {
+        isUnconfigured: false,
+        label: `${voiceLabel} · ${voiceSlot.model}`,
+        title: `语音识别：${voiceLabel} · ${voiceSlot.model}（点击前往设置调整）`,
+      };
+    }
+
+    const sameSlot =
+      voiceSlot.providerId === writingSlot.providerId &&
+      voiceSlot.model === writingSlot.model;
+    const hasExplicitVoice = Boolean(
+      settings?.ai.routing.useCustomPerTask &&
+        settings?.ai.routing.tasks.voice?.model
+    );
+    const isSingleStep =
+      sameSlot || (canSlotHandleAudioDirectly(writingSlot) && !hasExplicitVoice);
+
+    const voiceProviderLabel = getShortProviderLabel(voiceSlot.providerId);
+    const writingProviderLabel = getShortProviderLabel(writingSlot.providerId);
+
+    if (isSingleStep) {
+      return {
+        isUnconfigured: false,
+        label: `${writingProviderLabel} · ${writingSlot.model}`,
+        title: `语音与成稿：${writingProviderLabel} · ${writingSlot.model}（点击前往设置调整）`,
+      };
+    }
+
+    return {
+      isUnconfigured: false,
+      label: `${voiceSlot.model} → ${writingSlot.model}`,
+      title: `语音识别：${voiceProviderLabel} · ${voiceSlot.model}｜日记成稿：${writingProviderLabel} · ${writingSlot.model}（点击前往设置调整）`,
+    };
+  })();
 
   const cleanupAudioResources = useCallback(() => {
     if (timerRef.current) {
@@ -100,11 +186,10 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
     setPendingAudioPath(null);
 
     try {
-      // Check macOS system microphone permission natively before getUserMedia
       const perm = await window.dearday.voice.checkMicPermission();
       if (!perm.granted) {
         setWarning(
-          "尚未获得 macOS 麦克风权限，请前往「系统设置 → 隐私与安全性 → 麦克风」允许 DearDay 访问。"
+          "尚未获得麦克风权限，请前往系统设置中的「隐私与安全性 → 麦克风」允许 DearDay 访问。"
         );
         return;
       }
@@ -159,7 +244,6 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
     }
   }, [cleanupAudioResources, startVisualizer]);
 
-  // Subscribe to macOS global shortcut Cmd+Shift+R from main process!
   useEffect(() => {
     return window.dearday.onTriggerVoice(() => {
       if (state === "idle") {
@@ -214,7 +298,7 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   ) => {
     setState("processing");
     setWarning(null);
-    setStatusNote("正在将原声写入本地目录，并按你的个人文风落笔成稿…");
+    setStatusNote("正在保存当晚原声，并按你的个人文风整理成稿…");
 
     try {
       const res = await window.dearday.voice.saveAndTranscribe({
@@ -224,12 +308,14 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
         logicalDate,
         timezone:
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
-        modelChoice,
       });
 
       if (res.generated) {
         setPendingAudioPath(null);
-        setStatusNote("成稿完成，已放入下方纸页，随时可自由微调");
+        const modelTag = res.generated.usedModelLabel
+          ? `（${res.generated.usedModelLabel}）`
+          : "";
+        setStatusNote(`成稿完成${modelTag}，已放入下方纸页，随时可自由微调`);
         onResult({
           audioRelPath: res.audioRelPath,
           audioDurationSec: res.audioDurationSec ?? durationSec,
@@ -239,11 +325,11 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
           moodCategory: res.generated.moodCategory,
           mentionedPeople: res.generated.mentionedPeople,
         });
-        setTimeout(() => setStatusNote(null), 4000);
+        setTimeout(() => setStatusNote(null), 4500);
       } else {
         setPendingAudioPath(res.audioRelPath);
         setPendingDuration(res.audioDurationSec ?? durationSec);
-        setWarning(res.warning || "录音已安全保存在本地，稍后可重试成稿。");
+        setWarning(res.warning || "当晚原声已保存，稍后可重试整理成稿。");
         onResult({
           audioRelPath: res.audioRelPath,
           audioDurationSec: res.audioDurationSec ?? durationSec,
@@ -272,8 +358,17 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
         setState("idle");
         return;
       }
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      await processAudioBytes(bytes, mimeType, finalDuration);
+
+      setState("processing");
+      setStatusNote("正在准备原声录音…");
+      try {
+        // Unified 16kHz mono WAV encoding for universal cross-provider compatibility (Bailian / Gemini / OpenAI)
+        const encoded = await encodeBlobToWav16k(blob);
+        await processAudioBytes(encoded.bytes, encoded.mimeType, finalDuration);
+      } catch {
+        const rawBytes = new Uint8Array(await blob.arrayBuffer());
+        await processAudioBytes(rawBytes, mimeType, finalDuration);
+      }
     };
 
     rec.stop();
@@ -282,25 +377,36 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const pickLocalAudio = async () => {
     const picked = await window.dearday.voice.pickLocalAudioFile();
     if (picked.canceled || !picked.audioBytes) return;
-    await processAudioBytes(
-      picked.audioBytes,
-      picked.mimeType || "audio/mp4",
-      null
-    );
+    const mime = picked.mimeType || "audio/mp4";
+    // Convert non-wav/mp3 files to 16kHz wav when browser supports decoding them
+    if (mime !== "audio/wav" && mime !== "audio/mpeg") {
+      try {
+        setState("processing");
+        setStatusNote("正在整理音频格式…");
+        const blob = new Blob([new Uint8Array(picked.audioBytes)], {
+          type: mime,
+        });
+        const encoded = await encodeBlobToWav16k(blob);
+        await processAudioBytes(encoded.bytes, encoded.mimeType, null);
+        return;
+      } catch {
+        // Fall back to original bytes
+      }
+    }
+    await processAudioBytes(picked.audioBytes, mime, null);
   };
 
   const retryPendingTranscribe = async () => {
     if (!pendingAudioPath) return;
     setState("processing");
     setWarning(null);
-    setStatusNote("正在重新唤醒 Gemini 按你的文风成稿…");
+    setStatusNote("正在重新按你的文风整理成稿…");
     try {
       const generated = await window.dearday.voice.transcribeSaved({
         audioRelPath: pendingAudioPath,
         logicalDate,
         timezone:
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
-        modelChoice,
       });
 
       onResult({
@@ -326,6 +432,11 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
     `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(
       sec % 60
     ).padStart(2, "0")}`;
+
+  const voiceShortcutDisplay = formatAcceleratorForMac(
+    settings?.voiceShortcut || "CommandOrControl+Shift+R",
+    true
+  );
 
   return (
     <section className="journal-paper mx-auto mb-6 max-w-[760px] rounded-2xl px-6 py-5 sm:px-8">
@@ -380,7 +491,7 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
             <div className="flex items-center gap-2">
               <span className="font-editorial text-base text-[var(--text-primary)]">
                 {state === "idle"
-                  ? "深夜语音倾诉舱"
+                  ? "深夜语音倾诉"
                   : state === "recording"
                     ? "正在安静倾听你的声音…"
                     : state === "paused"
@@ -395,42 +506,71 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
               {state === "idle"
-                ? "任意界面按 ⌘⇧R 唤起录音，支持随时「暂停思考 / 继续补充」，严格模仿你的亲笔文风"
+                ? `随时按 ${voiceShortcutDisplay} 开口倾诉，支持「暂停思考 / 继续补充」`
                 : state === "recording"
                   ? "点左侧按钮暂停思考，说完后点右侧「完成成稿」"
                   : state === "paused"
                     ? "点击继续补充下一段，或直接完成成稿"
-                    : statusNote || "原声会自动留存在本地 audios 目录"}
+                    : statusNote || "当晚原声会自动保存在本机"}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {state === "idle" && (
-            <>
-              <select
-                value={modelChoice}
-                onChange={(e) =>
-                  setModelChoice(e.target.value as "flash" | "pro")
-                }
-                title="选择语音成稿模型"
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] outline-none"
-              >
-                <option value="flash">Gemini 2.5 Flash · 极速</option>
-                <option value="pro">Gemini 2.5 Pro · 细腻</option>
-              </select>
+          {state === "idle" &&
+            (hasAiConfigured ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate({ view: "settings", tab: "ai" })}
+                  title={voiceModelBadge.title}
+                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] transition-colors"
+                  style={
+                    voiceModelBadge.isUnconfigured
+                      ? {
+                          borderColor: "rgba(212, 163, 115, 0.4)",
+                          backgroundColor: "var(--accent-amber-soft)",
+                          color: "var(--accent-amber)",
+                        }
+                      : {
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-surface)",
+                          color: "var(--text-secondary)",
+                        }
+                  }
+                >
+                  <Sparkles
+                    className="h-3 w-3 shrink-0"
+                    style={{
+                      color: voiceModelBadge.isUnconfigured
+                        ? "var(--accent-amber)"
+                        : "var(--text-muted)",
+                    }}
+                  />
+                  <span className="truncate">{voiceModelBadge.label}</span>
+                </button>
 
+                <button
+                  type="button"
+                  onClick={() => void pickLocalAudio()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                  title="选择本地语音备忘录或音频文件"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>导入录音</span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={() => void pickLocalAudio()}
-                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                title="从本机选择语音备忘录或音频文件"
+                onClick={() => navigate({ view: "settings", tab: "ai" })}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-amber)]/40 bg-[var(--accent-amber-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent-amber)] transition-colors hover:bg-[var(--accent-amber)] hover:text-[#151311]"
               >
-                <FolderOpen className="h-3.5 w-3.5" />
-                <span>导入录音</span>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>配置 AI 模型开启语音成稿</span>
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            </>
-          )}
+            ))}
 
           {(state === "recording" || state === "paused") && (
             <>
@@ -509,7 +649,7 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
       {warning && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C28274]/35 bg-[#C28274]/10 px-3.5 py-2.5 text-xs text-[#C28274]">
           <span>{warning}</span>
-          {pendingAudioPath && (
+          {pendingAudioPath && hasAiConfigured && (
             <button
               type="button"
               onClick={() => void retryPendingTranscribe()}

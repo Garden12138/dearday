@@ -408,7 +408,7 @@ export function ManualSplitMode({
                   className="accent-[#D4A373]"
                 />
                 <CloudSun className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
-                <span>自动用 Open-Meteo 补齐历史天气</span>
+                <span>自动补齐对应日期的历史天气</span>
               </label>
             )}
           </div>

@@ -16,6 +16,8 @@ export function StyleProfilePanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const hasAiConfigured = Boolean(settings?.ai.hasAnyConfiguredProvider);
+
   const applyState = (data: StyleProfileState) => {
     setAnchorIds(data.anchorEntryIds || []);
     setAnchorEntries(data.anchorEntries || []);
@@ -67,11 +69,11 @@ export function StyleProfilePanel() {
           <div className="flex items-center gap-2">
             <Feather className="h-4 w-4 text-[var(--accent-amber)]" />
             <h2 className="font-editorial text-base font-medium">
-              个人行文风格基因（拒绝 AI 腔核心）
+              我的写作风格
             </h2>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-            从你的亲笔日记中挑选 5～6 篇代表作，提炼专属《个人日记文风指南》，与 3 篇原文范例一同注入晚间语音成稿提示词。
+            让 AI 模仿你平时的真实语气整理语音，不写套话
           </p>
         </div>
 
@@ -86,7 +88,7 @@ export function StyleProfilePanel() {
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[var(--text-secondary)]">
-            已选代表作样本：{anchorEntries.length} 篇（建议 3～6 篇）
+            参考日记：{anchorEntries.length} 篇（建议 3～6 篇）
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -96,20 +98,20 @@ export function StyleProfilePanel() {
                 void runAction(
                   "auto_select",
                   () => window.dearday.styleProfile.autoSelect(),
-                  "已自动遴选代表性亲笔日记样本"
+                  "已自动挑选参考日记"
                 )
               }
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <RefreshCw className="h-3 w-3" />
-              <span>自动遴选代表作</span>
+              <span>自动挑选</span>
             </button>
             <button
               type="button"
               onClick={() => setShowPicker(!showPicker)}
               className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--accent-amber)]"
             >
-              {showPicker ? "收起手动挑选" : "手动更换样本"}
+              {showPicker ? "收起挑选" : "手动挑选"}
             </button>
           </div>
         </div>
@@ -137,7 +139,7 @@ export function StyleProfilePanel() {
           <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
             <div className="flex items-center justify-between text-xs">
               <span className="text-[var(--text-secondary)]">
-                勾选最能代表你真实笔触的日记（最多 8 篇，当前已选 {anchorIds.length} 篇）
+                勾选最能代表你平时语气的日记（最多 8 篇，已选 {anchorIds.length} 篇）
               </span>
               <button
                 type="button"
@@ -146,7 +148,7 @@ export function StyleProfilePanel() {
                   await runAction(
                     "save_anchors",
                     () => window.dearday.styleProfile.saveAnchors(anchorIds),
-                    "代表作样本已更新"
+                    "参考日记已更新"
                   );
                   setShowPicker(false);
                 }}
@@ -156,7 +158,7 @@ export function StyleProfilePanel() {
                   color: "#151311",
                 }}
               >
-                保存所选样本
+                保存所选
               </button>
             </div>
             <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
@@ -196,16 +198,16 @@ export function StyleProfilePanel() {
       <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-medium text-[var(--text-primary)]">
-            《个人日记文风指南》
+            个人文风说明
           </label>
           <button
             type="button"
-            disabled={busy !== null || !settings?.geminiApiKeyConfigured}
+            disabled={busy !== null || !hasAiConfigured}
             onClick={() =>
               void runAction(
                 "distill",
                 () => window.dearday.styleProfile.distill(),
-                "已通过 Gemini 2.5 Pro 提炼出你的专属文风指南"
+                "已从过往日记学到你的写作风格"
               )
             }
             className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium disabled:opacity-55"
@@ -216,7 +218,7 @@ export function StyleProfilePanel() {
             ) : (
               <Sparkles className="h-3.5 w-3.5" />
             )}
-            <span>用 Gemini Pro 提炼个人文风</span>
+            <span>从过往日记学习我的文风</span>
           </button>
         </div>
 
@@ -224,7 +226,7 @@ export function StyleProfilePanel() {
           value={styleGuide}
           onChange={(e) => setStyleGuide(e.target.value)}
           rows={4}
-          placeholder="点击上方按钮自动从历史日记中提炼，或手写你的行文偏好（例如：偏爱短句留白、喜欢用破折号、不喜欢鸡汤结尾……）"
+          placeholder="点击上方按钮自动总结，或自己写下偏好（例如：喜欢短句留白、偶尔用破折号、不要鸡汤结尾……）"
           className="journal-prose w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-amber)]"
         />
 
@@ -233,7 +235,7 @@ export function StyleProfilePanel() {
             <span className="text-xs text-[#C28274]">{error}</span>
           ) : (
             <span className="text-[11px] text-[var(--text-muted)]">
-              可随时手动微调指南文字并保存
+              可随时手动修改并保存
             </span>
           )}
           <button
@@ -243,12 +245,12 @@ export function StyleProfilePanel() {
               void runAction(
                 "save_guide",
                 () => window.dearday.styleProfile.saveGuide(styleGuide),
-                "个人文风指南已保存"
+                "写作风格已保存"
               )
             }
             className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            保存指南修改
+            保存修改
           </button>
         </div>
       </div>

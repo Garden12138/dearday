@@ -130,6 +130,19 @@ export const personMentions = sqliteTable(
   ]
 );
 
+export const yearReviews = sqliteTable("year_reviews", {
+  year: integer("year").primaryKey(),
+  status: text("status").notNull().default("draft"),
+  rangeEndDate: text("range_end_date").notNull(),
+  statsJson: text("stats_json").notNull(),
+  aiJson: text("ai_json"),
+  letterToNextYear: text("letter_to_next_year"),
+  modelUsed: text("model_used"),
+  generatorVersion: integer("generator_version").notNull().default(1),
+  generatedAt: integer("generated_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const appSettings = sqliteTable("app_settings", {
   key: text("key").primaryKey(),
   valueJson: text("value_json").notNull(),

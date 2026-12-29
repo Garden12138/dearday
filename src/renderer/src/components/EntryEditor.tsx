@@ -224,7 +224,7 @@ export function EntryEditor({
 
         setEntryId(saved.id);
         setPendingPeople(undefined);
-        setSaveMessage("已妥善落盘到本地");
+        setSaveMessage("已保存");
         setTimeout(() => setSaveMessage(null), 2600);
         onSaved?.(saved);
       } catch (e) {
@@ -342,7 +342,7 @@ export function EntryEditor({
                     onLogicalDateChange?.(next);
                   }}
                   className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/50 hover:text-[var(--accent-amber)]"
-                  title="凌晨切日线前默认归属昨夜，单击可切换归属日期"
+                  title="熬夜时段默认归属昨夜，点此可切换"
                 >
                   切换为{" "}
                   {currentDate === logicalDate
@@ -562,7 +562,7 @@ export function EntryEditor({
                 {audioUrl && (
                   <div className="space-y-1.5">
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      当晚原声录音（直接流式读取本地 audios 目录）
+                      当晚原声
                     </div>
                     <audio
                       controls

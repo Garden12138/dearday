@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
+  AiProviderId,
+  AiProviderPatchInput,
+  AiRoutingConfig,
+  BackupProgressEvent,
   BatchQueueStatus,
   ClipboardCaptureEvent,
   CreateEntryInput,
@@ -9,6 +13,7 @@ import type {
   SettingsPatchInput,
   SplitSegmentInput,
   UpdateEntryInput,
+  YearReviewProgressEvent,
 } from "@shared/types";
 
 function subscribe<T>(
@@ -53,6 +58,19 @@ const api: DearDayAPI = {
       ipcRenderer.invoke("entries:quickAppendClipboard", input),
   },
 
+  ai: {
+    getState: () => ipcRenderer.invoke("ai:getState"),
+    saveProvider: (providerId: AiProviderId, patch: AiProviderPatchInput) =>
+      ipcRenderer.invoke("ai:saveProvider", providerId, patch),
+    saveRouting: (routing: Partial<AiRoutingConfig>) =>
+      ipcRenderer.invoke("ai:saveRouting", routing),
+    fetchModels: (
+      providerId: AiProviderId,
+      override?: { apiKey?: string; baseUrl?: string }
+    ) => ipcRenderer.invoke("ai:fetchModels", providerId, override),
+    requeueAllMemories: () => ipcRenderer.invoke("ai:requeueAllMemories"),
+  },
+
   search: (query, mode = "hybrid", limit = 30) =>
     ipcRenderer.invoke("search:memories", query, mode, limit),
 
@@ -65,6 +83,8 @@ const api: DearDayAPI = {
       ipcRenderer.invoke("weather:getCurrent", lat, lng),
     getHistorical: (dateStr: string, lat?: number, lng?: number) =>
       ipcRenderer.invoke("weather:getHistorical", dateStr, lat, lng),
+    searchCities: (query: string) =>
+      ipcRenderer.invoke("weather:searchCities", query),
   },
 
   importDayOne: {
@@ -129,6 +149,47 @@ const api: DearDayAPI = {
   exportMarkdown: {
     toDefaultDir: () => ipcRenderer.invoke("export:toDefaultDir"),
     chooseDirAndExport: () => ipcRenderer.invoke("export:chooseDirAndExport"),
+  },
+
+  backup: {
+    getInfo: () => ipcRenderer.invoke("backup:getInfo"),
+    chooseExportAndRun: (options) =>
+      ipcRenderer.invoke("backup:chooseExportAndRun", options),
+    chooseAutoBackupDir: () =>
+      ipcRenderer.invoke("backup:chooseAutoBackupDir"),
+    pickAndPreview: () => ipcRenderer.invoke("backup:pickAndPreview"),
+    previewFile: (filePath) =>
+      ipcRenderer.invoke("backup:previewFile", filePath),
+    restore: (payload) => ipcRenderer.invoke("backup:restore", payload),
+    runAutoBackupNow: () => ipcRenderer.invoke("backup:runAutoBackupNow"),
+    revealInFinder: (targetPath) =>
+      ipcRenderer.invoke("backup:revealInFinder", targetPath),
+    onProgress: (cb) => subscribe<BackupProgressEvent>("backup:progress", cb),
+    onOpenBackupFile: (cb) => subscribe<string>("backup:open-file", cb),
+    onOpenExportModal: (cb) =>
+      subscribe<void>("backup:open-export-modal", () => cb()),
+  },
+
+  yearReview: {
+    listArchive: () => ipcRenderer.invoke("yearReview:listArchive"),
+    get: (year) => ipcRenderer.invoke("yearReview:get", year),
+    generate: (year, options) =>
+      ipcRenderer.invoke("yearReview:generate", year, options),
+    saveLetterToNextYear: (year, text) =>
+      ipcRenderer.invoke("yearReview:saveLetterToNextYear", year, text),
+    delete: (year) => ipcRenderer.invoke("yearReview:delete", year),
+    saveShareImage: (payload) =>
+      ipcRenderer.invoke("yearReview:saveShareImage", payload),
+    regenerateVisuals: (year) =>
+      ipcRenderer.invoke("yearReview:regenerateVisuals", year),
+    pickCustomBgm: (year) =>
+      ipcRenderer.invoke("yearReview:pickCustomBgm", year),
+    clearCustomBgm: (year) =>
+      ipcRenderer.invoke("yearReview:clearCustomBgm", year),
+    saveVideo: (payload) =>
+      ipcRenderer.invoke("yearReview:saveVideo", payload),
+    onProgress: (cb) =>
+      subscribe<YearReviewProgressEvent>("yearReview:progress", cb),
   },
 
   getPathForFile: (file: File) => webUtils.getPathForFile(file),

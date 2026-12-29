@@ -38,6 +38,12 @@ mac:
     NSMicrophoneUsageDescription: "DearDay 需要访问麦克风以录制你的深夜语音倾诉，原声将 100% 保存在本机目录。"
     NSAudioCaptureUsageDescription: "DearDay 需要访问音频设备以完成晚间语音日记录制。"
     LSApplicationCategoryType: public.app-category.lifestyle
+fileAssociations:
+  - ext: dearday
+    name: DearDay 备份文件
+    description: DearDay 完整本地日记备份包
+    role: Editor
+    mimeType: application/x-dearday-backup
 dmg:
   title: "DearDay · 深夜私人日记"
   window:

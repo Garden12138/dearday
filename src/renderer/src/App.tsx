@@ -1,6 +1,9 @@
 import React from "react";
 import { ClipboardQuickCaptureModal } from "./components/ClipboardQuickCaptureModal";
 import { DesktopShell } from "./components/DesktopShell";
+import { ExportBackupModal } from "./components/ExportBackupModal";
+import { OnboardingModal } from "./components/OnboardingModal";
+import { RestorePreviewModal } from "./components/RestorePreviewModal";
 import { DesktopProvider, useDesktop } from "./context/DesktopContext";
 import { CalendarView } from "./views/CalendarView";
 import { EntryDetailView } from "./views/EntryDetailView";
@@ -9,6 +12,9 @@ import { PersonDetailView } from "./views/PersonDetailView";
 import { SettingsView } from "./views/SettingsView";
 import { TimelineView } from "./views/TimelineView";
 import { TonightView } from "./views/TonightView";
+import { WorkshopView } from "./views/WorkshopView";
+import { YearReviewPlayer } from "./views/YearReviewPlayer";
+import { YearReviewView } from "./views/YearReviewView";
 
 function ActiveView() {
   const { route } = useDesktop();
@@ -26,6 +32,10 @@ function ActiveView() {
       return <PersonDetailView personId={route.personId} />;
     case "entry":
       return <EntryDetailView entryId={route.entryId} />;
+    case "yearReview":
+      return <YearReviewView />;
+    case "workshop":
+      return <WorkshopView initialPanel={route.panel} />;
     case "settings":
       return <SettingsView initialTab={route.tab} />;
     default:
@@ -33,13 +43,31 @@ function ActiveView() {
   }
 }
 
+function AppShell() {
+  const { route } = useDesktop();
+  const isFullscreenPlayer = route.view === "yearReviewPlayer";
+
+  return (
+    <>
+      {isFullscreenPlayer ? (
+        <YearReviewPlayer year={route.year} />
+      ) : (
+        <DesktopShell>
+          <ActiveView />
+        </DesktopShell>
+      )}
+      <OnboardingModal />
+      <ClipboardQuickCaptureModal />
+      <ExportBackupModal />
+      <RestorePreviewModal />
+    </>
+  );
+}
+
 export function App() {
   return (
     <DesktopProvider>
-      <DesktopShell>
-        <ActiveView />
-      </DesktopShell>
-      <ClipboardQuickCaptureModal />
+      <AppShell />
     </DesktopProvider>
   );
 }

@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
-import { createGeminiClient, GEMINI_EMBEDDING_MODEL } from "./ai/client";
+import { embedText } from "./ai/gateway";
 import { entryEmbeddings, getDb, getSqlite } from "../db";
 import { getEntryById, listEntries } from "./entries";
-import { getGeminiApiKey } from "./settings";
+import { isProviderConfigured, resolveTaskSlot } from "./settings";
 import type { EntryDTO } from "@shared/types";
 
 export const DEFAULT_EMBEDDING_DIMENSIONS = 768;
@@ -19,12 +19,11 @@ export function bufferToFloat32(buf: Buffer | Uint8Array): Float32Array {
 }
 
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
-  const len = Math.min(a.length, b.length);
-  if (len === 0) return 0;
+  if (a.length !== b.length || a.length === 0) return 0;
   let dot = 0;
   let normA = 0;
   let normB = 0;
-  for (let i = 0; i < len; i++) {
+  for (let i = 0; i < a.length; i++) {
     const va = a[i];
     const vb = b[i];
     dot += va * vb;
@@ -36,27 +35,10 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   return dot / denom;
 }
 
-export async function embedTextWithGemini(text: string): Promise<Float32Array> {
-  const ai = createGeminiClient();
-  const res = await ai.models.embedContent({
-    model: GEMINI_EMBEDDING_MODEL,
-    contents: text.slice(0, 8000),
-    config: {
-      outputDimensionality: DEFAULT_EMBEDDING_DIMENSIONS,
-    },
-  });
-
-  const values = res.embeddings?.[0]?.values;
-  if (!values || values.length === 0) {
-    throw new Error("Gemini Embedding 返回空向量");
-  }
-  return new Float32Array(values);
-}
-
 export function saveEntryEmbedding(
   entryId: string,
   vector: Float32Array,
-  modelName = GEMINI_EMBEDDING_MODEL
+  modelName: string
 ): void {
   const db = getDb();
   const now = Date.now();
@@ -96,9 +78,18 @@ export async function generateAndStoreEntryEmbedding(
     .filter(Boolean)
     .join("\n");
 
-  const vec = await embedTextWithGemini(richText);
-  saveEntryEmbedding(entryId, vec, GEMINI_EMBEDDING_MODEL);
-  return vec;
+  const { vector, modelName } = await embedText(richText);
+  saveEntryEmbedding(entryId, vector, modelName);
+  return vector;
+}
+
+export function clearAllEmbeddingsAndEchoes(): void {
+  const sqlite = getSqlite();
+  const tx = sqlite.transaction(() => {
+    sqlite.prepare(`DELETE FROM entry_embeddings`).run();
+    sqlite.prepare(`DELETE FROM entry_echoes`).run();
+  });
+  tx();
 }
 
 export interface StoredEmbeddingRow {
@@ -106,13 +97,14 @@ export interface StoredEmbeddingRow {
   logicalDate: string;
   vector: Float32Array;
   dimensions: number;
+  modelName: string;
 }
 
 export function loadAllEmbeddings(): StoredEmbeddingRow[] {
   const sqlite = getSqlite();
   const rows = sqlite
     .prepare(
-      `SELECT ee.entry_id, ee.embedding_blob, ee.dimensions, e.logical_date
+      `SELECT ee.entry_id, ee.embedding_blob, ee.dimensions, ee.model_name, e.logical_date
        FROM entry_embeddings ee
        INNER JOIN entries e ON e.id = ee.entry_id`
     )
@@ -120,6 +112,7 @@ export function loadAllEmbeddings(): StoredEmbeddingRow[] {
     entry_id: string;
     embedding_blob: Buffer;
     dimensions: number;
+    model_name: string;
     logical_date: string;
   }>;
 
@@ -128,6 +121,7 @@ export function loadAllEmbeddings(): StoredEmbeddingRow[] {
     logicalDate: r.logical_date,
     vector: bufferToFloat32(r.embedding_blob),
     dimensions: r.dimensions,
+    modelName: r.model_name,
   }));
 }
 
@@ -168,18 +162,28 @@ export async function searchMemoriesHybrid(
   let semanticScored: Array<{ entryId: string; score: number }> = [];
   let usedSemantic = false;
 
-  if (mode !== "keyword" && embeddingCount > 0 && getGeminiApiKey()) {
+  const embSlot = resolveTaskSlot("embedding");
+  const canEmbed = Boolean(embSlot && isProviderConfigured(embSlot.providerId));
+
+  if (mode !== "keyword" && embeddingCount > 0 && canEmbed) {
     try {
-      const qVec = await embedTextWithGemini(q);
-      usedSemantic = true;
-      semanticScored = allEmbeddings
-        .map((row) => ({
-          entryId: row.entryId,
-          score: cosineSimilarity(qVec, row.vector),
-        }))
-        .filter((s) => s.score >= 0.45)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
+      const { vector: qVec } = await embedText(q);
+      // Only compare against embeddings with matching dimensions
+      const compatible = allEmbeddings.filter(
+        (row) =>
+          row.dimensions === qVec.length && row.vector.length === qVec.length
+      );
+      if (compatible.length > 0) {
+        usedSemantic = true;
+        semanticScored = compatible
+          .map((row) => ({
+            entryId: row.entryId,
+            score: cosineSimilarity(qVec, row.vector),
+          }))
+          .filter((s) => s.score >= 0.45)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+      }
     } catch {
       usedSemantic = false;
     }

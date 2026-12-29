@@ -1,8 +1,15 @@
 import { eq } from "drizzle-orm";
 import { entries, getDb, getSqlite } from "../db";
-import { generateAndStoreEntryEmbedding } from "./embeddings";
-import { extractPeopleAndMoodWithGemini } from "./people";
-import { getGeminiApiKey } from "./settings";
+import {
+  clearAllEmbeddingsAndEchoes,
+  generateAndStoreEntryEmbedding,
+} from "./embeddings";
+import { extractPeopleAndMood } from "./people";
+import {
+  hasAnyConfiguredAi,
+  isProviderConfigured,
+  resolveTaskSlot,
+} from "./settings";
 import type { BatchQueueStatus } from "@shared/types";
 
 interface InternalQueueState {
@@ -35,11 +42,23 @@ function emitProgress(): void {
 
 export async function processSingleEntryAI(entryId: string): Promise<void> {
   const db = getDb();
+  const embSlot = resolveTaskSlot("embedding");
+  const canEmbed = Boolean(embSlot && isProviderConfigured(embSlot.providerId));
+  const fastSlot = resolveTaskSlot("fast");
+  const canExtract = Boolean(
+    fastSlot && isProviderConfigured(fastSlot.providerId)
+  );
+
+  if (!canEmbed && !canExtract) {
+    throw new Error("尚未连接 AI 服务商，无法整理过往记忆。");
+  }
+
   try {
-    await Promise.all([
-      generateAndStoreEntryEmbedding(entryId),
-      extractPeopleAndMoodWithGemini(entryId),
-    ]);
+    const tasks: Array<Promise<unknown>> = [];
+    if (canEmbed) tasks.push(generateAndStoreEntryEmbedding(entryId));
+    if (canExtract) tasks.push(extractPeopleAndMood(entryId));
+    await Promise.all(tasks);
+
     db.update(entries)
       .set({ aiProcessedStatus: "completed", updatedAt: Date.now() })
       .where(eq(entries.id, entryId))
@@ -89,6 +108,14 @@ export function pauseBatchQueue(): BatchQueueStatus {
   return getBatchQueueStatus();
 }
 
+export async function waitForBatchQueueIdle(timeoutMs = 8000): Promise<void> {
+  state.paused = true;
+  const start = Date.now();
+  while (state.running && Date.now() - start < timeoutMs) {
+    await new Promise((r) => setTimeout(r, 80));
+  }
+}
+
 export function resetFailedToPending(): number {
   const sqlite = getSqlite();
   const info = sqlite
@@ -99,11 +126,22 @@ export function resetFailedToPending(): number {
   return info.changes;
 }
 
+export function requeueAllMemoriesAndStart(): BatchQueueStatus {
+  if (!hasAnyConfiguredAi()) {
+    throw new Error("尚未连接 AI 模型。请先在上方配置服务商并填写密钥。");
+  }
+  clearAllEmbeddingsAndEchoes();
+  const sqlite = getSqlite();
+  sqlite.prepare(`UPDATE entries SET ai_processed_status = 'pending'`).run();
+  emitProgress();
+  return startBatchQueue({ includeFailed: true });
+}
+
 export function startBatchQueue(options?: {
   includeFailed?: boolean;
 }): BatchQueueStatus {
-  if (!getGeminiApiKey()) {
-    throw new Error("尚未配置 Gemini API Key，无法运行批量向量化与人物提取。");
+  if (!hasAnyConfiguredAi()) {
+    throw new Error("尚未连接 AI 模型，请先在上方配置任意服务商后再开始整理。");
   }
 
   if (options?.includeFailed) {
@@ -163,7 +201,7 @@ export function startBatchQueue(options?: {
 }
 
 export function triggerEntryAiInBackground(entryId: string): void {
-  if (!getGeminiApiKey()) return;
+  if (!hasAnyConfiguredAi()) return;
   void processSingleEntryAI(entryId)
     .then(() => emitProgress())
     .catch((err) => {

@@ -135,6 +135,7 @@ export interface LoopbackServerCallbacks {
 export interface LoopbackServerHandle {
   port: number;
   isListening: () => boolean;
+  setWritesPaused: (paused: boolean) => void;
   close: () => Promise<void>;
 }
 
@@ -150,6 +151,7 @@ export async function startLoopbackServer(
   port = Number(process.env.DEARDAY_LOOPBACK_PORT) || DEFAULT_LOOPBACK_PORT
 ): Promise<LoopbackServerHandle> {
   let listening = false;
+  let writesPaused = false;
 
   const server = http.createServer(async (req, res) => {
     const origin =
@@ -190,6 +192,15 @@ export async function startLoopbackServer(
 
       // 3. Local authenticated ingest write (Gemini/ChatGPT web clipper)
       if (pathname === "/api/ingest" && req.method === "POST") {
+        if (writesPaused) {
+          sendJson(
+            res,
+            503,
+            { error: "DearDay 正在恢复备份，请稍后再试" },
+            cors
+          );
+          return;
+        }
         const raw = await readBody(req);
         const body = JSON.parse(raw || "{}");
         const token = extractBearer(req, body?.token);
@@ -292,6 +303,15 @@ export async function startLoopbackServer(
 
       // 4. Streamable HTTP MCP Endpoint (/mcp and /api/mcp alias)
       if (pathname === "/mcp" || pathname === "/api/mcp") {
+        if (writesPaused) {
+          sendJson(
+            res,
+            503,
+            { error: "DearDay 正在恢复备份，请稍后再试" },
+            cors
+          );
+          return;
+        }
         const bodyText =
           req.method === "POST" ? await readBody(req) : undefined;
 
@@ -367,6 +387,9 @@ export async function startLoopbackServer(
   return {
     port,
     isListening: () => listening,
+    setWritesPaused: (paused: boolean) => {
+      writesPaused = paused;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         if (!listening) return resolve();

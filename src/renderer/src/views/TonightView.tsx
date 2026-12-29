@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Feather, Plus } from "lucide-react";
+import { ArrowRight, Feather, Plus, Sparkles, X } from "lucide-react";
 import { computeLogicalDate, formatDiaryDateCN } from "@shared/date-utils";
 import type { EntryDTO, LocationInfo, WeatherInfo } from "@shared/types";
 import { EntryEditor, type EntryDraft } from "../components/EntryEditor";
@@ -26,6 +26,9 @@ export function TonightView() {
     null
   );
   const [voicePatchVersion, setVoicePatchVersion] = useState(0);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [readyReviewYear, setReadyReviewYear] = useState<number | null>(null);
+  const [reviewBannerDismissed, setReviewBannerDismissed] = useState(false);
 
   useEffect(() => {
     const info = computeLogicalDate(new Date(), cutoffHour);
@@ -68,6 +71,28 @@ export function TonightView() {
       cancelled = true;
     };
   }, [settings?.defaultLocation?.locality]);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.dearday.yearReview
+      .listArchive()
+      .then((list) => {
+        if (cancelled || !list?.length) return;
+        const now = new Date();
+        const isDec31 = now.getMonth() === 11 && now.getDate() === 31;
+        const candidateYear = isDec31 ? now.getFullYear() : now.getFullYear() - 1;
+        const hit = list.find(
+          (item) => item.year === candidateYear && item.nights >= 3 && !item.review
+        );
+        if (hit && !window.localStorage.getItem(`dearday_yr_hint_${candidateYear}`)) {
+          setReadyReviewYear(candidateYear);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [dataRevision]);
 
   const handleVoiceOutput = (out: VoiceStudioOutput) => {
     setVoicePatch({
@@ -129,6 +154,80 @@ export function TonightView() {
           </button>
         </div>
       </header>
+
+      {readyReviewYear && !reviewBannerDismissed && (
+        <div
+          className="mx-auto flex max-w-[760px] items-center justify-between gap-3 rounded-2xl border px-5 py-3 text-xs"
+          style={{
+            borderColor: "rgba(157, 140, 161, 0.35)",
+            backgroundColor: "var(--accent-plum-soft)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2 text-[var(--text-primary)]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-plum)]" />
+            <span>你的 {readyReviewYear} 年度回望准备好了</span>
+            <button
+              type="button"
+              onClick={() => {
+                window.localStorage.setItem(
+                  `dearday_yr_hint_${readyReviewYear}`,
+                  "1"
+                );
+                navigate({ view: "yearReview" });
+              }}
+              className="font-medium text-[var(--accent-amber)] underline-offset-2 hover:underline"
+            >
+              去翻开 →
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              window.localStorage.setItem(
+                `dearday_yr_hint_${readyReviewYear}`,
+                "1"
+              );
+              setReviewBannerDismissed(true);
+            }}
+            aria-label="关闭提示"
+            className="shrink-0 rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {totalNights === 0 && !welcomeDismissed && (
+        <div
+          className="mx-auto flex max-w-[760px] items-center justify-between gap-3 rounded-2xl border px-5 py-3 text-xs"
+          style={{
+            borderColor: "rgba(212, 163, 115, 0.3)",
+            backgroundColor: "var(--accent-amber-soft)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 leading-relaxed text-[var(--text-primary)]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-amber)]" />
+            <span>
+              欢迎来到第一夜：你可以直接点击下方麦克风随口聊聊，或在纸页上打字。若有 Day One 备份，可
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate({ view: "workshop", panel: "import" })}
+              className="font-medium text-[var(--accent-amber)] underline-offset-2 hover:underline"
+            >
+              点此一键搬入 →
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWelcomeDismissed(true)}
+            aria-label="关闭起步提示"
+            className="shrink-0 rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-paper)]/60 hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {tonightEntries.length > 1 && (
         <div className="mx-auto flex max-w-[760px] flex-wrap items-center gap-2 text-xs">

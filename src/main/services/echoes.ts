@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { and, eq } from "drizzle-orm";
-import { createGeminiClient, GEMINI_FLASH_MODEL } from "./ai/client";
+import { generateText } from "./ai/gateway";
 import {
   buildEchoIntroUserPrompt,
   ECHO_INTRO_SYSTEM_PROMPT,
@@ -13,7 +13,7 @@ import {
   loadAllEmbeddings,
 } from "./embeddings";
 import { getEntriesByLogicalDate, getEntryById } from "./entries";
-import { getGeminiApiKey } from "./settings";
+import { isProviderConfigured, resolveTaskSlot } from "./settings";
 import type {
   EchoesResponse,
   EntryDTO,
@@ -47,18 +47,20 @@ async function getOrCreateEchoIntro(
   const pastDateDot = matched.logicalDate.replace(/-/g, ".");
   let echoIntro = `在 ${daysApart} 天前的那个夜晚（${pastDateDot}），你也曾写下过相似的心绪与回响。`;
 
-  if (getGeminiApiKey()) {
+  const fastSlot = resolveTaskSlot("fast");
+  if (fastSlot && isProviderConfigured(fastSlot.providerId)) {
     try {
-      const ai = createGeminiClient();
       const pastWeather = matched.weather?.condition
         ? `${matched.weather.condition}${
             matched.weather.tempC != null ? ` ${matched.weather.tempC}°C` : ""
           }`
         : "未知";
 
-      const res = await ai.models.generateContent({
-        model: GEMINI_FLASH_MODEL,
-        contents: buildEchoIntroUserPrompt({
+      const { text } = await generateText({
+        task: "fast",
+        overrideSlot: fastSlot,
+        systemInstruction: ECHO_INTRO_SYSTEM_PROMPT,
+        userPrompt: buildEchoIntroUserPrompt({
           currentDate: source.logicalDate,
           currentContent: source.content.slice(0, 1200),
           pastDate: matched.logicalDate,
@@ -66,13 +68,10 @@ async function getOrCreateEchoIntro(
           pastWeather,
           pastContent: matched.content.slice(0, 1200),
         }),
-        config: {
-          systemInstruction: ECHO_INTRO_SYSTEM_PROMPT,
-          temperature: 0.5,
-        },
+        temperature: 0.5,
       });
 
-      const generated = (res.text || "")
+      const generated = text
         .trim()
         .replace(/^[「“"']|[」”"']$/g, "");
       if (generated.length >= 10 && generated.length <= 90) {
@@ -139,6 +138,12 @@ export async function getEchoesForEntry(
     .filter((row) => {
       if (row.entryId === source.id) return false;
       if (milestoneEntryIds.has(row.entryId)) return false;
+      if (
+        row.dimensions !== sourceVec.length ||
+        row.vector.length !== sourceVec.length
+      ) {
+        return false;
+      }
       return Math.abs(daysBetween(source.logicalDate, row.logicalDate)) >= ECHO_MIN_DAYS_APART;
     })
     .map((row) => ({

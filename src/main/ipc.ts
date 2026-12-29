@@ -1,5 +1,8 @@
+import { execFile } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
+import { promisify } from "util";
 import {
   app,
   BrowserWindow,
@@ -11,20 +14,35 @@ import {
 } from "electron";
 import { computeLogicalDate, getNearbyMissingDates } from "@shared/date-utils";
 import type {
+  AiProviderId,
+  AiProviderPatchInput,
+  AiRoutingConfig,
+  BackupExportOptions,
   CreateEntryInput,
   DayOneCutoffMode,
   DesktopRuntimeInfo,
   ListEntriesFilter,
   LocationInfo,
+  RestoreMode,
   SettingsPatchInput,
   SplitSegmentInput,
   UpdateEntryInput,
 } from "@shared/types";
 import { closeDb } from "./db";
 import {
+  buildDefaultBackupFileName,
+  exportBackupPackage,
+  getBackupStorageInfo,
+  previewBackupFile,
+  restoreBackupPackage,
+  runAutoBackup,
+} from "./services/backup";
+import { listProviderModels } from "./services/ai/gateway";
+import {
   getBatchQueueStatus,
   pauseBatchQueue,
   processSingleEntryAI,
+  requeueAllMemoriesAndStart,
   startBatchQueue,
   triggerEntryAiInBackground,
 } from "./services/batch-queue";
@@ -65,11 +83,14 @@ import {
 } from "./services/people";
 import {
   applySettingsPatch,
+  getAiProvidersState,
   getAllSettings,
   getDayCutoffHour,
-  getGeminiApiKey,
   getSetting,
+  hasAnyConfiguredAi,
   isSafeStorageAvailable,
+  saveAiRouting,
+  saveProviderConfig,
   setSetting,
 } from "./services/settings";
 import {
@@ -82,7 +103,49 @@ import {
   saveAudioBuffer,
   transcribeAndStyleVoice,
 } from "./services/voice";
-import { fetchCurrentWeather, fetchHistoricalWeather } from "./services/weather";
+import {
+  fetchCurrentWeather,
+  fetchHistoricalWeather,
+  searchCitiesByName,
+} from "./services/weather";
+import {
+  clearYearReviewCustomBgm,
+  deleteYearReview,
+  generateYearReview,
+  getYearReview,
+  listYearReviewArchive,
+  regenerateYearReviewVisuals,
+  saveYearReviewCustomBgm,
+  saveYearReviewLetterToNextYear,
+} from "./services/year-review";
+
+const execFileAsync = promisify(execFile);
+
+function findFfmpegBinary(): string | null {
+  const candidates = [
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "ffmpeg",
+  ];
+  for (const bin of candidates) {
+    if (bin === "ffmpeg") {
+      return bin; // checked dynamically by execFile below
+    }
+    if (fs.existsSync(bin)) return bin;
+  }
+  return null;
+}
+
+async function checkFfmpegAvailable(): Promise<string | null> {
+  const bin = findFfmpegBinary();
+  if (!bin) return null;
+  try {
+    await execFileAsync(bin, ["-version"], { timeout: 5000 });
+    return bin;
+  } catch {
+    return null;
+  }
+}
 
 export interface IpcContext {
   getMainWindow: () => BrowserWindow | null;
@@ -280,6 +343,49 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     }
   );
 
+  /* ---------------- Multi-Provider AI Config ---------------- */
+  ipcMain.handle("ai:getState", () => {
+    return getAiProvidersState();
+  });
+
+  ipcMain.handle(
+    "ai:saveProvider",
+    (_e, providerId: AiProviderId, patch: AiProviderPatchInput) => {
+      return saveProviderConfig(providerId, patch);
+    }
+  );
+
+  ipcMain.handle("ai:saveRouting", (_e, routing: Partial<AiRoutingConfig>) => {
+    return saveAiRouting(routing);
+  });
+
+  ipcMain.handle(
+    "ai:fetchModels",
+    async (
+      _e,
+      providerId: AiProviderId,
+      override?: { apiKey?: string; baseUrl?: string }
+    ) => {
+      const models = await listProviderModels(providerId, override);
+      if (override && (override.apiKey?.trim() || override.baseUrl !== undefined)) {
+        saveProviderConfig(providerId, {
+          ...(override.apiKey?.trim() ? { apiKey: override.apiKey.trim() } : {}),
+          ...(override.baseUrl !== undefined ? { baseUrl: override.baseUrl } : {}),
+        });
+      }
+      return {
+        models,
+        state: getAiProvidersState(),
+      };
+    }
+  );
+
+  ipcMain.handle("ai:requeueAllMemories", () => {
+    const status = requeueAllMemoriesAndStart();
+    ctx.notifyEntriesChanged("requeue_memories");
+    return status;
+  });
+
   /* ---------------- Search, Calendar, Weather ---------------- */
   ipcMain.handle(
     "search:memories",
@@ -330,6 +436,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       return fetchHistoricalWeather(resolvedLat, resolvedLng, dateStr);
     }
   );
+
+  ipcMain.handle("weather:searchCities", async (_e, query: string) => {
+    return searchCitiesByName(query);
+  });
 
   /* ---------------- Day One Native Import & Multi-Day Scan ---------------- */
   ipcMain.handle(
@@ -436,14 +546,13 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         durationSec: number | null;
         logicalDate: string;
         timezone: string;
-        modelChoice: "flash" | "pro";
         transcribeNow?: boolean;
       }
     ) => {
       const buffer = Buffer.from(payload.audioBytes);
       const { audioRelPath } = saveAudioBuffer(
         buffer,
-        payload.mimeType || "audio/webm",
+        payload.mimeType || "audio/wav",
         payload.logicalDate
       );
 
@@ -455,13 +564,13 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         };
       }
 
-      if (!getGeminiApiKey()) {
+      if (!hasAnyConfiguredAi()) {
         return {
           audioRelPath,
           audioDurationSec: payload.durationSec,
           generated: null,
           warning:
-            "原声录音已安全保存在本地 audios 目录，但尚未配置 Gemini API Key。前往「导入与设置 → AI 与文风」填入 Key 后可随时一键转成个人文风日记。",
+            "当晚原声已妥善保存在本机，但尚未连接 AI 模型。前往「设置 → AI 模型」配置后，可随时点击一键整理成日记。",
         };
       }
 
@@ -471,7 +580,6 @@ export function registerIpcHandlers(ctx: IpcContext): void {
           mimeType: payload.mimeType,
           logicalDate: payload.logicalDate,
           timezone: payload.timezone,
-          modelChoice: payload.modelChoice,
         });
         return {
           audioRelPath,
@@ -483,8 +591,8 @@ export function registerIpcHandlers(ctx: IpcContext): void {
           audioRelPath,
           audioDurationSec: payload.durationSec,
           generated: null,
-          warning: `原声录音已安全保存在本地，但 Gemini 成稿失败：${
-            err instanceof Error ? err.message : "请检查网络或 API Key"
+          warning: `原声已安全保存，但整理成稿未能完成：${
+            err instanceof Error ? err.message : "请检查网络或模型配置"
           }`,
         };
       }
@@ -499,14 +607,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         audioRelPath: string;
         logicalDate: string;
         timezone: string;
-        modelChoice: "flash" | "pro";
       }
     ) => {
       return transcribeAndStyleVoice({
         audioRelPath: payload.audioRelPath,
         logicalDate: payload.logicalDate,
         timezone: payload.timezone,
-        modelChoice: payload.modelChoice,
       });
     }
   );
@@ -692,4 +798,290 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const res = exportAllToMarkdown(picked.filePaths[0]);
     return { canceled: false, ...res };
   });
+
+  /* ---------------- Full Backup & Restore (.dearday) ---------------- */
+  ipcMain.handle("backup:getInfo", () => {
+    return getBackupStorageInfo();
+  });
+
+  ipcMain.handle(
+    "backup:chooseExportAndRun",
+    async (_e, options: Omit<BackupExportOptions, "targetPath">) => {
+      const win = ctx.getMainWindow();
+      const saveOpts: Electron.SaveDialogOptions = {
+        title: "保存 DearDay 完整备份",
+        defaultPath: buildDefaultBackupFileName(),
+        filters: [{ name: "DearDay 备份", extensions: ["dearday"] }],
+      };
+      const picked = win
+        ? await dialog.showSaveDialog(win, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+
+      if (picked.canceled || !picked.filePath) {
+        return { canceled: true };
+      }
+
+      const targetPath = picked.filePath.endsWith(".dearday")
+        ? picked.filePath
+        : `${picked.filePath}.dearday`;
+
+      return exportBackupPackage({
+        ...options,
+        targetPath,
+      });
+    }
+  );
+
+  ipcMain.handle("backup:chooseAutoBackupDir", async () => {
+    const win = ctx.getMainWindow();
+    const opts: Electron.OpenDialogOptions = {
+      title: "选择自动备份存放文件夹（可选 iCloud 云盘）",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const picked = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    return { canceled: false, dir: picked.filePaths[0] };
+  });
+
+  ipcMain.handle("backup:pickAndPreview", async () => {
+    const win = ctx.getMainWindow();
+    const opts: Electron.OpenDialogOptions = {
+      title: "选择 DearDay 备份文件（.dearday）",
+      properties: ["openFile"],
+      filters: [{ name: "DearDay 备份", extensions: ["dearday"] }],
+    };
+    const picked = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const preview = previewBackupFile(picked.filePaths[0]);
+    return { canceled: false, preview };
+  });
+
+  ipcMain.handle("backup:previewFile", (_e, filePath: string) => {
+    return previewBackupFile(filePath);
+  });
+
+  ipcMain.handle(
+    "backup:restore",
+    async (
+      _e,
+      payload: { filePath: string; mode: RestoreMode; password?: string }
+    ) => {
+      const res = await restoreBackupPackage(payload);
+      ctx.notifyEntriesChanged("backup_restored");
+      return res;
+    }
+  );
+
+  ipcMain.handle("backup:runAutoBackupNow", () => {
+    return runAutoBackup(true);
+  });
+
+  ipcMain.handle("backup:revealInFinder", (_e, targetPath: string) => {
+    shell.showItemInFolder(targetPath);
+  });
+
+  /* ---------------- Year Review ---------------- */
+  ipcMain.handle("yearReview:listArchive", () => {
+    return listYearReviewArchive();
+  });
+
+  ipcMain.handle("yearReview:get", (_e, year: number) => {
+    return getYearReview(year);
+  });
+
+  ipcMain.handle(
+    "yearReview:generate",
+    async (
+      _e,
+      year: number,
+      options?: { useAi?: boolean; forceRegenerateMonths?: boolean }
+    ) => {
+      return generateYearReview(year, options);
+    }
+  );
+
+  ipcMain.handle(
+    "yearReview:saveLetterToNextYear",
+    (_e, year: number, text: string) => {
+      return saveYearReviewLetterToNextYear(year, text);
+    }
+  );
+
+  ipcMain.handle("yearReview:delete", (_e, year: number) => {
+    return deleteYearReview(year);
+  });
+
+  ipcMain.handle(
+    "yearReview:saveShareImage",
+    async (
+      _e,
+      payload: { pngBase64: string; defaultFileName: string }
+    ) => {
+      const win = ctx.getMainWindow();
+      const saveOpts: Electron.SaveDialogOptions = {
+        title: "保存年度回望分享图",
+        defaultPath: payload.defaultFileName || "DearDay-年度回望.png",
+        filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      };
+      const picked = win
+        ? await dialog.showSaveDialog(win, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+      if (picked.canceled || !picked.filePath) {
+        return { canceled: true };
+      }
+      const cleanBase64 = payload.pngBase64.replace(
+        /^data:image\/png;base64,/,
+        ""
+      );
+      fs.writeFileSync(picked.filePath, Buffer.from(cleanBase64, "base64"));
+      shell.showItemInFolder(picked.filePath);
+      return { canceled: false, filePath: picked.filePath };
+    }
+  );
+
+  ipcMain.handle("yearReview:regenerateVisuals", async (_e, year: number) => {
+    return regenerateYearReviewVisuals(year);
+  });
+
+  ipcMain.handle("yearReview:pickCustomBgm", async (_e, year: number) => {
+    const win = ctx.getMainWindow();
+    const opts: Electron.OpenDialogOptions = {
+      title: "选择专属背景音乐（MP3 / M4A / WAV）",
+      properties: ["openFile"],
+      filters: [
+        {
+          name: "音频文件",
+          extensions: ["mp3", "m4a", "wav", "ogg", "aac", "mp4"],
+        },
+      ],
+    };
+    const picked = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const review = saveYearReviewCustomBgm(year, picked.filePaths[0]);
+    return { canceled: false, review };
+  });
+
+  ipcMain.handle("yearReview:clearCustomBgm", (_e, year: number) => {
+    return clearYearReviewCustomBgm(year);
+  });
+
+  ipcMain.handle(
+    "yearReview:saveVideo",
+    async (
+      _e,
+      payload: {
+        videoBytes: Uint8Array;
+        mimeType: string;
+        defaultFileName: string;
+      }
+    ) => {
+      const ffmpegBin = await checkFfmpegAvailable();
+      const baseName = (payload.defaultFileName || "DearDay-年度回望").replace(
+        /\.(mp4|webm)$/i,
+        ""
+      );
+      const win = ctx.getMainWindow();
+      const filters = ffmpegBin
+        ? [
+            { name: "MP4 视频（推荐）", extensions: ["mp4"] },
+            { name: "WebM 视频", extensions: ["webm"] },
+          ]
+        : [{ name: "WebM 视频", extensions: ["webm"] }];
+
+      const saveOpts: Electron.SaveDialogOptions = {
+        title: "保存年度回望视频",
+        defaultPath: `${baseName}.${ffmpegBin ? "mp4" : "webm"}`,
+        filters,
+      };
+      const picked = win
+        ? await dialog.showSaveDialog(win, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+
+      if (picked.canceled || !picked.filePath) {
+        return { canceled: true };
+      }
+
+      const wantsMp4 = picked.filePath.toLowerCase().endsWith(".mp4");
+      const rawBuf = Buffer.from(payload.videoBytes);
+
+      if (wantsMp4 && ffmpegBin) {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dearday-vid-"));
+        const tmpIn = path.join(tmpDir, "input.webm");
+        const tmpOut = path.join(tmpDir, "output.mp4");
+        try {
+          fs.writeFileSync(tmpIn, rawBuf);
+          await execFileAsync(
+            ffmpegBin,
+            [
+              "-y",
+              "-i",
+              tmpIn,
+              "-c:v",
+              "libx264",
+              "-preset",
+              "veryfast",
+              "-pix_fmt",
+              "yuv420p",
+              "-movflags",
+              "+faststart",
+              "-c:a",
+              "aac",
+              "-b:a",
+              "160k",
+              "-shortest",
+              tmpOut,
+            ],
+            { timeout: 120000 }
+          );
+          fs.copyFileSync(tmpOut, picked.filePath);
+          shell.showItemInFolder(picked.filePath);
+          return {
+            canceled: false,
+            filePath: picked.filePath,
+            convertedToMp4: true,
+            usedFfmpeg: true,
+          };
+        } catch (err) {
+          console.warn("ffmpeg mp4 conversion failed, saving webm fallback:", err);
+          const fallbackPath = picked.filePath.replace(/\.mp4$/i, ".webm");
+          fs.writeFileSync(fallbackPath, rawBuf);
+          shell.showItemInFolder(fallbackPath);
+          return {
+            canceled: false,
+            filePath: fallbackPath,
+            convertedToMp4: false,
+            usedFfmpeg: false,
+            fallbackNote: "视频已保存为 WebM 格式（MP4 转码未完成）",
+          };
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }
+
+      fs.writeFileSync(picked.filePath, rawBuf);
+      shell.showItemInFolder(picked.filePath);
+      return {
+        canceled: false,
+        filePath: picked.filePath,
+        convertedToMp4: false,
+        usedFfmpeg: Boolean(ffmpegBin),
+        fallbackNote:
+          !ffmpegBin && wantsMp4
+            ? "当前电脑未安装视频转码工具，已保存为 WebM 格式"
+            : undefined,
+      };
+    }
+  );
 }

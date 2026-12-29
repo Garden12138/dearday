@@ -29,6 +29,414 @@ export type MentionSentiment =
 
 export type DayOneCutoffMode = "smart_cutoff" | "always_cutoff" | "calendar_day";
 
+/* ============================================================================
+ * V1.1 Multi-Provider AI Types
+ * ========================================================================== */
+
+export type AiProviderId =
+  | "bailian"
+  | "gemini"
+  | "openai"
+  | "anthropic"
+  | "deepseek"
+  | "custom";
+
+export type AiProviderProtocol = "openai_compatible" | "gemini" | "anthropic";
+
+export type AiTaskKind = "writing" | "voice" | "fast" | "embedding" | "image";
+
+export interface AiProviderPreset {
+  id: AiProviderId;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  protocol: AiProviderProtocol;
+  defaultBaseUrl: string;
+  envVarName: string;
+  apiKeyPlaceholder: string;
+  baseUrlHint: string;
+  defaultPrimaryModel: string;
+  defaultVoiceModel: string;
+  defaultFastModel: string;
+  defaultEmbeddingModel: string;
+  defaultImageModel: string;
+  recommendedWritingModels: string[];
+  recommendedFastModels: string[];
+  recommendedVoiceModels: string[];
+  recommendedEmbeddingModels: string[];
+  recommendedImageModels: string[];
+  supportsAudioInput: boolean;
+  supportsEmbedding: boolean;
+  supportsImageGeneration: boolean;
+}
+
+export interface AiModelSlot {
+  providerId: AiProviderId;
+  model: string;
+}
+
+export interface AiProviderConfigDTO {
+  id: AiProviderId;
+  label: string;
+  customName?: string;
+  protocol: AiProviderProtocol;
+  baseUrl: string;
+  apiKeyConfigured: boolean;
+  apiKeySource: "keychain" | "settings" | "env" | "none";
+  apiKeyMasked: string | null;
+  cachedModels: string[];
+  lastFetchedAt: number | null;
+}
+
+export interface AiRoutingConfig {
+  activeProviderId: AiProviderId;
+  primaryModel: string;
+  useCustomPerTask: boolean;
+  tasks: {
+    writing: AiModelSlot | null;
+    voice: AiModelSlot | null;
+    fast: AiModelSlot | null;
+    embedding: AiModelSlot | null;
+    image: AiModelSlot | null;
+  };
+  quickModels: AiModelSlot[];
+}
+
+export interface AiProvidersStateDTO {
+  providers: Record<AiProviderId, AiProviderConfigDTO>;
+  routing: AiRoutingConfig;
+  hasAnyConfiguredProvider: boolean;
+  activeConfigured: boolean;
+  activeProviderLabel: string;
+  activePrimaryModel: string;
+  resolvedSlots: {
+    writing: AiModelSlot;
+    voice: AiModelSlot | null;
+    fast: AiModelSlot;
+    embedding: AiModelSlot | null;
+    image: AiModelSlot | null;
+  };
+  embeddingMismatch: {
+    hasMismatch: boolean;
+    storedModels: string[];
+    storedCount: number;
+    currentModel: string | null;
+  };
+}
+
+export interface AiProviderPatchInput {
+  apiKey?: string;
+  clearApiKey?: boolean;
+  baseUrl?: string;
+  customName?: string;
+}
+
+export interface GeocodedCity {
+  name: string;
+  admin1?: string;
+  country?: string;
+  lat: number;
+  lng: number;
+}
+
+/* ============================================================================
+ * V1.2 Backup & Restore Types
+ * ========================================================================== */
+
+export type RestoreMode = "replace" | "merge";
+
+export interface BackupStatsSummary {
+  entries: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  audios: number;
+  people: number;
+  yearReviews: number;
+}
+
+export interface BackupFileEntry {
+  path: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface BackupManifest {
+  format: "dearday-backup";
+  formatVersion: 1;
+  appVersion: string;
+  schemaVersion: number;
+  createdAt: string;
+  sourceDevice: string;
+  encrypted: boolean;
+  includesAudio: boolean;
+  includesSecrets: boolean;
+  stats: BackupStatsSummary;
+  files: BackupFileEntry[];
+}
+
+export interface BackupPreviewInfo {
+  filePath: string;
+  fileName: string;
+  fileSizeBytes: number;
+  sourceDevice: string;
+  createdAt: string;
+  appVersion: string;
+  schemaVersion: number;
+  currentSchemaVersion: number;
+  isNewerSchema: boolean;
+  encrypted: boolean;
+  includesAudio: boolean;
+  includesSecrets: boolean;
+  stats: BackupStatsSummary;
+}
+
+export interface BackupExportOptions {
+  includeAudio: boolean;
+  password?: string;
+  includeSecrets: boolean;
+  targetPath?: string;
+}
+
+export interface BackupExportResult {
+  canceled: boolean;
+  filePath?: string;
+  fileSizeBytes?: number;
+  stats?: BackupStatsSummary;
+}
+
+export interface BackupRestoreResult {
+  mode: RestoreMode;
+  safetyBackupPath?: string | null;
+  mergedEntriesAdded: number;
+  mergedEntriesUpdated: number;
+  mergedPeople: number;
+  mergedYearReviews: number;
+  mergedAudios: number;
+  secretsRestored: boolean;
+  needsApiKeyNotice: boolean;
+}
+
+export interface BackupProgressEvent {
+  phase: string;
+  percent: number;
+  message: string;
+}
+
+export interface AutoBackupSettingsDTO {
+  enabled: boolean;
+  keepCount: number;
+  includeAudio: boolean;
+  dir: string;
+  defaultDir: string;
+  lastAt: number;
+}
+
+export interface BackupStorageInfo {
+  dataDir: string;
+  audioFileCount: number;
+  audioTotalBytes: number;
+  entryCount: number;
+  peopleCount: number;
+  yearReviewCount: number;
+  lastDayOneImportAt: number | null;
+  dayOneImportedCount: number;
+}
+
+/* ============================================================================
+ * V1.2 Year Review Types
+ * ========================================================================== */
+
+export interface YearReviewMonthlyMood {
+  month: number; // 1..12
+  count: number;
+  dominantCategory: MoodCategory | null;
+  countsByCategory: Partial<Record<MoodCategory, number>>;
+}
+
+export interface YearReviewTopPerson {
+  personId: string;
+  name: string;
+  relationshipTag: string | null;
+  avatarColor: string;
+  count: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  isNewThisYear: boolean;
+}
+
+export interface YearReviewHeatmapDay {
+  date: string;
+  count: number;
+  moodCategory: MoodCategory | null;
+}
+
+export interface YearReviewLowPeriodStats {
+  startDate: string;
+  endDate: string;
+  days: number;
+  afterDate: string | null;
+}
+
+export interface YearReviewPrevComparison {
+  prevYear: number;
+  prevNights: number;
+  prevTotalChars: number;
+  prevDominantCategory: MoodCategory | null;
+  onThisDayPrev: { date: string; snippet: string } | null;
+  onThisDayCurr: { date: string; snippet: string } | null;
+}
+
+export interface YearReviewStats {
+  year: number;
+  rangeEndDate: string;
+  nights: number;
+  entriesCount: number;
+  totalChars: number;
+  bookEquivalent: number;
+  audioMinutes: number;
+  audioCount: number;
+  longestEntry: {
+    entryId: string;
+    date: string;
+    chars: number;
+    snippet: string;
+  } | null;
+  peakHour: number | null;
+  peakWeekday: string | null;
+  latestNight: {
+    entryId: string;
+    date: string;
+    timeStr: string;
+    firstLine: string;
+  } | null;
+  longestStreak: {
+    days: number;
+    startDate: string | null;
+    endDate: string | null;
+  };
+  heatmap: YearReviewHeatmapDay[];
+  monthlyMoods: YearReviewMonthlyMood[];
+  topMoodLabels: Array<{ label: string; count: number }>;
+  dominantCategory: MoodCategory | null;
+  brightestMonth: number | null;
+  lowPeriod: YearReviewLowPeriodStats | null;
+  topPeople: YearReviewTopPerson[];
+  cities: string[];
+  rainyNights: number;
+  coldestNight: {
+    date: string;
+    tempC: number;
+    condition: string;
+    city: string | null;
+  } | null;
+  comparison: YearReviewPrevComparison | null;
+}
+
+export interface YearReviewMonthlyDigest {
+  month: number;
+  monthTitle: string;
+  summary: string;
+  keywords: string[];
+  dominantMood: MoodCategory;
+}
+
+export type YearReviewSoundtrackThemeId =
+  | "warm_piano"
+  | "rainy_lofi"
+  | "starlight_ambient"
+  | "bright_kalimba";
+
+export interface YearReviewVisualAsset {
+  relPath: string | null;
+  prompt: string;
+  source: "ai_generated" | "procedural" | "diary_asset";
+  modelLabel?: string;
+}
+
+export interface YearReviewVisuals {
+  cover?: YearReviewVisualAsset;
+  highlight?: YearReviewVisualAsset;
+  ending?: YearReviewVisualAsset;
+  paletteMood: MoodCategory;
+}
+
+export interface YearReviewSoundtrack {
+  themeId: YearReviewSoundtrackThemeId;
+  bpm: number;
+  seed: number;
+  rainLayer: boolean;
+  customAudioRelPath?: string | null;
+}
+
+export interface YearReviewAiData {
+  monthlyDigests: Record<string, YearReviewMonthlyDigest>;
+  yearMoodWord: string;
+  keywords: Array<{ word: string; note: string }>;
+  highlights: Array<{
+    entryId: string;
+    date: string;
+    title: string;
+    quote: string;
+  }>;
+  quote: {
+    entryId: string;
+    date: string;
+    text: string;
+  } | null;
+  lowPeriod: {
+    intro: string;
+    entryId: string;
+    date: string;
+    quote: string;
+  } | null;
+  letter: string;
+  visuals?: YearReviewVisuals;
+  soundtrack?: YearReviewSoundtrack;
+}
+
+export interface YearReviewDTO {
+  year: number;
+  status: "draft" | "final";
+  rangeEndDate: string;
+  stats: YearReviewStats;
+  ai: YearReviewAiData | null;
+  letterToNextYear: string | null;
+  prevYearLetter: string | null;
+  modelUsed: string | null;
+  generatorVersion: number;
+  generatedAt: number;
+  updatedAt: number;
+  hasNewerEntries?: boolean;
+}
+
+export interface YearReviewArchiveItem {
+  year: number;
+  entriesCount: number;
+  nights: number;
+  isCurrentYear: boolean;
+  isAfterDec1: boolean;
+  dominantCategory: MoodCategory | null;
+  review: {
+    status: "draft" | "final";
+    rangeEndDate: string;
+    yearMoodWord: string | null;
+    hasAi: boolean;
+    generatedAt: number;
+    hasNewerEntries: boolean;
+  } | null;
+}
+
+export interface YearReviewProgressEvent {
+  year: number;
+  phase: "stats" | "months" | "summary" | "visuals" | "verify" | "done";
+  percent: number;
+  message: string;
+}
+
+/* ============================================================================
+ * Domain DTOs
+ * ========================================================================== */
+
 export interface WeatherInfo {
   condition: string;
   tempC?: number | null;
@@ -52,7 +460,7 @@ export interface MultiDayHint {
   timeClues: string[];
   suggestedDates: string[];
   precedingMissingDates?: string[];
-  detector?: "gemini" | "heuristic";
+  detector?: "ai" | "gemini" | "heuristic";
 }
 
 export interface EntryMentionDTO {
@@ -69,8 +477,8 @@ export interface EntryMentionDTO {
 
 export interface EntryDTO {
   id: string;
-  logicalDate: string; // YYYY-MM-DD
-  recordedAt: string; // ISO8601
+  logicalDate: string;
+  recordedAt: string;
   timezone: string;
   title: string | null;
   content: string;
@@ -246,7 +654,8 @@ export interface DayOneImportResult {
 export interface ScanMultiDayResult {
   scannedCount: number;
   flaggedCount: number;
-  detector: "gemini" | "heuristic";
+  detector: "ai" | "heuristic";
+  usedModelLabel?: string;
   flaggedEntries: Array<{
     id: string;
     logicalDate: string;
@@ -280,6 +689,7 @@ export interface VoiceDiaryResult {
     contextSnippet: string;
     sentiment: MentionSentiment;
   }>;
+  usedModelLabel?: string;
 }
 
 export interface VoiceSaveAndTranscribeResponse {
@@ -326,12 +736,16 @@ export interface DesktopRuntimeInfo {
 }
 
 export interface AppSettingsDTO {
+  onboardingCompleted: boolean;
   dayCutoffHour: number;
   theme: "night" | "paper";
   defaultLocation: LocationInfo;
   ingestApiToken: string;
   styleAnchorEntryIds: string[];
   styleProfileGuide: string;
+  /** Unified multi-provider AI state */
+  ai: AiProvidersStateDTO;
+  /** Backward-compatible convenience mirrors */
   geminiApiKeyConfigured: boolean;
   geminiApiKeySource: "keychain" | "settings" | "env" | "none";
   geminiApiKeyMasked: string | null;
@@ -341,9 +755,11 @@ export interface AppSettingsDTO {
   clipboardShortcut: string;
   clipboardMode: "confirm" | "silent";
   hideToTrayOnClose: boolean;
+  autoBackup: AutoBackupSettingsDTO;
 }
 
 export interface SettingsPatchInput {
+  onboardingCompleted?: boolean;
   dayCutoffHour?: number;
   theme?: "night" | "paper";
   defaultLocation?: LocationInfo;
@@ -356,6 +772,10 @@ export interface SettingsPatchInput {
   clipboardShortcut?: string;
   clipboardMode?: "confirm" | "silent";
   hideToTrayOnClose?: boolean;
+  autoBackupEnabled?: boolean;
+  autoBackupKeepCount?: number;
+  autoBackupIncludeAudio?: boolean;
+  autoBackupDir?: string;
 }
 
 export interface ClipboardCaptureEvent {
@@ -364,7 +784,6 @@ export interface ClipboardCaptureEvent {
 }
 
 export interface DearDayAPI {
-  // Entries
   entries: {
     list: (filter?: ListEntriesFilter) => Promise<ListEntriesResult>;
     get: (id: string) => Promise<EntryDTO | null>;
@@ -390,7 +809,25 @@ export interface DearDayAPI {
     }) => Promise<{ action: "created" | "appended"; entry: EntryDTO }>;
   };
 
-  // Search & Calendar & Weather
+  ai: {
+    getState: () => Promise<AiProvidersStateDTO>;
+    saveProvider: (
+      providerId: AiProviderId,
+      patch: AiProviderPatchInput
+    ) => Promise<AiProvidersStateDTO>;
+    saveRouting: (
+      routing: Partial<AiRoutingConfig>
+    ) => Promise<AiProvidersStateDTO>;
+    fetchModels: (
+      providerId: AiProviderId,
+      override?: { apiKey?: string; baseUrl?: string }
+    ) => Promise<{
+      models: string[];
+      state: AiProvidersStateDTO;
+    }>;
+    requeueAllMemories: () => Promise<BatchQueueStatus>;
+  };
+
   search: (
     query: string,
     mode?: "hybrid" | "keyword" | "semantic",
@@ -400,9 +837,11 @@ export interface DearDayAPI {
     usedSemantic: boolean;
     embeddingCount: number;
   }>;
+
   calendar: {
     get: (month?: string) => Promise<CalendarData>;
   };
+
   weather: {
     getCurrent: (
       lat?: number,
@@ -413,9 +852,9 @@ export interface DearDayAPI {
       lat?: number,
       lng?: number
     ) => Promise<WeatherInfo | null>;
+    searchCities: (query: string) => Promise<GeocodedCity[]>;
   };
 
-  // Day One Native Import & Multi-Day Scan
   importDayOne: {
     pickAndImport: (
       cutoffMode: DayOneCutoffMode
@@ -434,7 +873,6 @@ export interface DearDayAPI {
     }) => Promise<ScanMultiDayResult>;
   };
 
-  // Voice & Audio & Style Profile
   voice: {
     checkMicPermission: () => Promise<{
       status: string;
@@ -446,14 +884,12 @@ export interface DearDayAPI {
       durationSec: number | null;
       logicalDate: string;
       timezone: string;
-      modelChoice: "flash" | "pro";
       transcribeNow?: boolean;
     }) => Promise<VoiceSaveAndTranscribeResponse>;
     transcribeSaved: (payload: {
       audioRelPath: string;
       logicalDate: string;
       timezone: string;
-      modelChoice: "flash" | "pro";
     }) => Promise<VoiceDiaryResult>;
     pickLocalAudioFile: () => Promise<{
       canceled: boolean;
@@ -462,6 +898,7 @@ export interface DearDayAPI {
       filename?: string;
     }>;
   };
+
   styleProfile: {
     get: () => Promise<StyleProfileState>;
     autoSelect: () => Promise<StyleProfileState>;
@@ -470,7 +907,6 @@ export interface DearDayAPI {
     distill: () => Promise<StyleProfileState>;
   };
 
-  // People & Memory Threads
   people: {
     list: (includeHidden?: boolean) => Promise<PersonDTO[]>;
     getDetail: (
@@ -500,14 +936,12 @@ export interface DearDayAPI {
     ) => Promise<PersonDTO>;
   };
 
-  // Batch AI Queue
   batch: {
     getStatus: () => Promise<BatchQueueStatus>;
     start: (includeFailed?: boolean) => Promise<BatchQueueStatus>;
     pause: () => Promise<BatchQueueStatus>;
   };
 
-  // Settings, Native FS & Export
   settings: {
     get: () => Promise<{
       settings: AppSettingsDTO;
@@ -521,6 +955,7 @@ export interface DearDayAPI {
     openDataDirInFinder: () => Promise<void>;
     openExternalPath: (targetPath: string) => Promise<void>;
   };
+
   exportMarkdown: {
     toDefaultDir: () => Promise<{ exportDir: string; fileCount: number }>;
     chooseDirAndExport: () => Promise<{
@@ -530,9 +965,69 @@ export interface DearDayAPI {
     }>;
   };
 
-  // Native Utilities & Event Subscriptions
+  backup: {
+    getInfo: () => Promise<BackupStorageInfo>;
+    chooseExportAndRun: (
+      options: Omit<BackupExportOptions, "targetPath">
+    ) => Promise<BackupExportResult>;
+    chooseAutoBackupDir: () => Promise<{ canceled: boolean; dir?: string }>;
+    pickAndPreview: () => Promise<{
+      canceled: boolean;
+      preview?: BackupPreviewInfo;
+    }>;
+    previewFile: (filePath: string) => Promise<BackupPreviewInfo>;
+    restore: (payload: {
+      filePath: string;
+      mode: RestoreMode;
+      password?: string;
+    }) => Promise<BackupRestoreResult>;
+    runAutoBackupNow: () => Promise<BackupExportResult>;
+    revealInFinder: (targetPath: string) => Promise<void>;
+    onProgress: (cb: (event: BackupProgressEvent) => void) => () => void;
+    onOpenBackupFile: (cb: (filePath: string) => void) => () => void;
+    onOpenExportModal: (cb: () => void) => () => void;
+  };
+
+  yearReview: {
+    listArchive: () => Promise<YearReviewArchiveItem[]>;
+    get: (year: number) => Promise<YearReviewDTO | null>;
+    generate: (
+      year: number,
+      options?: { useAi?: boolean; forceRegenerateMonths?: boolean }
+    ) => Promise<YearReviewDTO>;
+    saveLetterToNextYear: (
+      year: number,
+      text: string
+    ) => Promise<YearReviewDTO | null>;
+    delete: (year: number) => Promise<boolean>;
+    saveShareImage: (payload: {
+      pngBase64: string;
+      defaultFileName: string;
+    }) => Promise<{ canceled: boolean; filePath?: string }>;
+    regenerateVisuals: (year: number) => Promise<YearReviewDTO>;
+    pickCustomBgm: (year: number) => Promise<{
+      canceled: boolean;
+      review?: YearReviewDTO;
+    }>;
+    clearCustomBgm: (year: number) => Promise<YearReviewDTO | null>;
+    saveVideo: (payload: {
+      videoBytes: Uint8Array;
+      mimeType: string;
+      defaultFileName: string;
+    }) => Promise<{
+      canceled: boolean;
+      filePath?: string;
+      convertedToMp4?: boolean;
+      usedFfmpeg?: boolean;
+      fallbackNote?: string;
+    }>;
+    onProgress: (cb: (event: YearReviewProgressEvent) => void) => () => void;
+  };
+
   getPathForFile: (file: File) => string;
-  onEntriesChanged: (cb: (payload: { reason: string; entryId?: string }) => void) => () => void;
+  onEntriesChanged: (
+    cb: (payload: { reason: string; entryId?: string }) => void
+  ) => () => void;
   onTriggerVoice: (cb: () => void) => () => void;
   onClipboardCapture: (cb: (payload: ClipboardCaptureEvent) => void) => () => void;
   onToggleSidebar: (cb: () => void) => () => void;

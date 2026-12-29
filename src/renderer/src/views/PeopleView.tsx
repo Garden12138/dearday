@@ -346,16 +346,16 @@ export function PeopleView() {
             还没有人物出现在记忆名册里
           </p>
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-            导入历史日记后，在「导入与设置 → AI 与文风」运行一次批量人物提取，或在写语音日记时自动沉淀。
+            导入旧日记后，可在「日记工坊 → 整理过往记忆」识别人物，或在写语音日记时自动沉淀。
           </p>
           <button
             type="button"
-            onClick={() => navigate({ view: "settings", tab: "ai" })}
+            onClick={() => navigate({ view: "workshop", panel: "memory" })}
             className="mt-5 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium"
             style={{ backgroundColor: "var(--accent-amber)", color: "#151311" }}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>前往设置运行 AI 人物提取</span>
+            <span>前往整理过往记忆</span>
           </button>
         </div>
       ) : (

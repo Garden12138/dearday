@@ -25,15 +25,25 @@ import {
   type LoopbackServerHandle,
 } from "./loopbackServer";
 import {
+  registerBackupLifecycleHooks,
+  runAutoBackup,
+} from "./services/backup";
+import {
   setBatchProgressListener,
   triggerEntryAiInBackground,
 } from "./services/batch-queue";
+import { setYearReviewProgressListener } from "./services/year-review";
 import {
   createEntry,
   getEntriesByLogicalDate,
   updateEntry,
 } from "./services/entries";
-import { ensureDataDirs, getDataDir, resolveSafeAudioPath } from "./services/paths";
+import {
+  ensureDataDirs,
+  getDataDir,
+  resolveSafeAudioPath,
+  resolveSafeMediaPath,
+} from "./services/paths";
 import {
   getAllSettings,
   getDayCutoffHour,
@@ -43,10 +53,19 @@ import {
 import { inferAudioMimeType } from "./services/voice";
 import { fetchCurrentWeather } from "./services/weather";
 
-// Register privileged custom protocol for local audio playback BEFORE app is ready
+// Register privileged custom protocols for local audio & media playback BEFORE app is ready
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "dearday-audio",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+  {
+    scheme: "dearday-media",
     privileges: {
       standard: true,
       secure: true,
@@ -60,6 +79,23 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let loopbackHandle: LoopbackServerHandle | null = null;
 let isQuitting = false;
+let pendingOpenBackupPath: string | null = null;
+
+function dispatchOpenBackupFile(filePath: string): void {
+  if (!filePath || !filePath.toLowerCase().endsWith(".dearday")) return;
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    showAndFocusMainWindow();
+    mainWindow.webContents.send("backup:open-file", filePath);
+  } else {
+    pendingOpenBackupPath = filePath;
+  }
+}
+
+// Handle macOS Finder double-click on `.dearday` backup files
+app.on("open-file", (event, filePath) => {
+  event.preventDefault();
+  dispatchOpenBackupFile(filePath);
+});
 
 /**
  * Generates a crisp monochrome crescent-moon PNG template icon for the macOS Menu Bar Tray.
@@ -293,6 +329,13 @@ function setupTray(): void {
           win.webContents.send("app:navigate", "timeline");
         },
       },
+      {
+        label: "导出全部数据…",
+        click: () => {
+          const win = showAndFocusMainWindow();
+          win.webContents.send("backup:open-export-modal");
+        },
+      },
       { type: "separator" },
       {
         label: "在 Finder 中打开数据目录",
@@ -383,11 +426,27 @@ function setupAppMenu(): void {
           },
         },
         {
-          label: "人物羁绊",
+          label: "人物",
           accelerator: "CommandOrControl+4",
           click: () => {
             const win = showAndFocusMainWindow();
             win.webContents.send("app:navigate", "people");
+          },
+        },
+        {
+          label: "年度回望",
+          accelerator: "CommandOrControl+5",
+          click: () => {
+            const win = showAndFocusMainWindow();
+            win.webContents.send("app:navigate", "yearReview");
+          },
+        },
+        {
+          label: "日记工坊",
+          accelerator: "CommandOrControl+6",
+          click: () => {
+            const win = showAndFocusMainWindow();
+            win.webContents.send("app:navigate", "workshop");
           },
         },
       ],
@@ -435,6 +494,99 @@ function setupAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function inferMediaMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase().replace(".", "");
+  switch (ext) {
+    case "png":
+      return "image/png";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "avif":
+      return "image/avif";
+    case "svg":
+      return "image/svg+xml";
+    case "mp4":
+    case "m4v":
+      return "video/mp4";
+    case "mov":
+      return "video/quicktime";
+    case "webm":
+      return "video/webm";
+    case "mp3":
+      return "audio/mpeg";
+    case "m4a":
+      return "audio/mp4";
+    case "wav":
+      return "audio/wav";
+    case "ogg":
+      return "audio/ogg";
+    case "aac":
+      return "audio/aac";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+function serveLocalFileWithRange(
+  request: Request,
+  absPath: string,
+  contentType: string
+): Response {
+  const stat = fs.statSync(absPath);
+  const fileSize = stat.size;
+  const range = request.headers.get("range");
+
+  if (range) {
+    const match = range.match(/bytes=(\d*)-(\d*)/);
+    const start = match && match[1] ? parseInt(match[1], 10) : 0;
+    const end =
+      match && match[2]
+        ? parseInt(match[2], 10)
+        : Math.min(fileSize - 1, start + 1024 * 1024);
+
+    if (start >= fileSize || end >= fileSize || start > end) {
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${fileSize}` },
+      });
+    }
+
+    const chunkSize = end - start + 1;
+    const buf = Buffer.alloc(chunkSize);
+    const fd = fs.openSync(absPath, "r");
+    try {
+      fs.readSync(fd, buf, 0, chunkSize, start);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    return new Response(new Uint8Array(buf), {
+      status: 206,
+      headers: {
+        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(chunkSize),
+        "Content-Type": contentType,
+      },
+    });
+  }
+
+  const fullBuf = fs.readFileSync(absPath);
+  return new Response(new Uint8Array(fullBuf), {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Content-Length": String(fileSize),
+      "Accept-Ranges": "bytes",
+    },
+  });
+}
+
 function registerAudioProtocol(): void {
   protocol.handle("dearday-audio", async (request) => {
     try {
@@ -445,56 +597,22 @@ function registerAudioProtocol(): void {
       if (!absPath || !fs.existsSync(absPath)) {
         return new Response("Not Found", { status: 404 });
       }
+      return serveLocalFileWithRange(request, absPath, inferAudioMimeType(absPath));
+    } catch {
+      return new Response("Internal Error", { status: 500 });
+    }
+  });
 
-      const stat = fs.statSync(absPath);
-      const fileSize = stat.size;
-      const contentType = inferAudioMimeType(absPath);
-      const range = request.headers.get("range");
-
-      if (range) {
-        const match = range.match(/bytes=(\d*)-(\d*)/);
-        const start = match && match[1] ? parseInt(match[1], 10) : 0;
-        const end =
-          match && match[2]
-            ? parseInt(match[2], 10)
-            : Math.min(fileSize - 1, start + 1024 * 1024);
-
-        if (start >= fileSize || end >= fileSize || start > end) {
-          return new Response(null, {
-            status: 416,
-            headers: { "Content-Range": `bytes */${fileSize}` },
-          });
-        }
-
-        const chunkSize = end - start + 1;
-        const buf = Buffer.alloc(chunkSize);
-        const fd = fs.openSync(absPath, "r");
-        try {
-          fs.readSync(fd, buf, 0, chunkSize, start);
-        } finally {
-          fs.closeSync(fd);
-        }
-
-        return new Response(new Uint8Array(buf), {
-          status: 206,
-          headers: {
-            "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-            "Accept-Ranges": "bytes",
-            "Content-Length": String(chunkSize),
-            "Content-Type": contentType,
-          },
-        });
+  protocol.handle("dearday-media", async (request) => {
+    try {
+      const url = new URL(request.url);
+      // URL looks like dearday-media://local/year-reviews/2025/cover.png
+      const relPath = url.pathname.replace(/^\/+/, "");
+      const absPath = resolveSafeMediaPath(relPath);
+      if (!absPath || !fs.existsSync(absPath)) {
+        return new Response("Not Found", { status: 404 });
       }
-
-      const fullBuf = fs.readFileSync(absPath);
-      return new Response(new Uint8Array(fullBuf), {
-        status: 200,
-        headers: {
-          "Content-Type": contentType,
-          "Content-Length": String(fileSize),
-          "Accept-Ranges": "bytes",
-        },
-      });
+      return serveLocalFileWithRange(request, absPath, inferMediaMimeType(absPath));
     } catch {
       return new Response("Internal Error", { status: 500 });
     }
@@ -524,6 +642,15 @@ function createMainWindow(): void {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
+    if (pendingOpenBackupPath) {
+      const target = pendingOpenBackupPath;
+      pendingOpenBackupPath = null;
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("backup:open-file", target);
+        }
+      }, 300);
+    }
   });
 
   mainWindow.on("close", (event) => {
@@ -580,12 +707,42 @@ app.whenReady().then(async () => {
     },
   });
 
-  // 5. Wire live Batch AI Queue progress push to renderer
+  // 5. Wire live progress pushes to renderer
   setBatchProgressListener((status) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("batch:progress", status);
     }
   });
+
+  setYearReviewProgressListener((event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("yearReview:progress", event);
+    }
+  });
+
+  registerBackupLifecycleHooks({
+    setLoopbackWritesPaused: (paused) => {
+      loopbackHandle?.setWritesPaused(paused);
+    },
+    onProgress: (event) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("backup:progress", event);
+      }
+    },
+  });
+
+  // Check if launched with a `.dearday` file path argument
+  const cliBackupArg = process.argv.find((a) =>
+    a.toLowerCase().endsWith(".dearday")
+  );
+  if (cliBackupArg && fs.existsSync(cliBackupArg)) {
+    pendingOpenBackupPath = cliBackupArg;
+  }
+
+  // Trigger weekly auto-backup quietly after startup if enabled & due
+  setTimeout(() => {
+    void runAutoBackup(false).catch(() => {});
+  }, 15_000);
 
   // 6. Register IPC handlers, macOS Menu, Menu Bar Tray, Global Shortcuts & Window
   registerIpcHandlers({

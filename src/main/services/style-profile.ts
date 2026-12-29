@@ -1,5 +1,5 @@
 import { desc, ne } from "drizzle-orm";
-import { createGeminiClient, GEMINI_PRO_MODEL } from "./ai/client";
+import { generateText } from "./ai/gateway";
 import { STYLE_PROFILE_SYSTEM_PROMPT } from "./ai/prompts";
 import { entries, getDb } from "../db";
 import { getEntriesByIds, listEntries, rowToEntryDTO } from "./entries";
@@ -110,17 +110,14 @@ export async function distillStyleProfileGuide(): Promise<StyleProfileState> {
     .map((e, idx) => `【样本 ${idx + 1} · ${e.logicalDate}】\n${e.content.trim()}`)
     .join("\n\n");
 
-  const ai = createGeminiClient();
-  const response = await ai.models.generateContent({
-    model: GEMINI_PRO_MODEL,
-    contents: `以下是作者亲笔写下的 ${state.anchorEntries.length} 篇真实日记样本：\n\n${samplesText}`,
-    config: {
-      systemInstruction: STYLE_PROFILE_SYSTEM_PROMPT,
-      temperature: 0.3,
-    },
+  const { text } = await generateText({
+    task: "writing",
+    systemInstruction: STYLE_PROFILE_SYSTEM_PROMPT,
+    userPrompt: `以下是作者亲笔写下的 ${state.anchorEntries.length} 篇真实日记样本：\n\n${samplesText}`,
+    temperature: 0.3,
   });
 
-  const guide = (response.text || "").trim();
+  const guide = text.trim();
   if (!guide) {
     throw new Error("未能生成文风指南，请稍后重试。");
   }

@@ -4,6 +4,8 @@ import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import * as schema from "./schema";
 import { ensureDataDirs, getDbPath } from "../services/paths";
 
+export const CURRENT_SCHEMA_VERSION = 7;
+
 const INIT_SQL = `
 CREATE TABLE IF NOT EXISTS raw_imports (
     id TEXT PRIMARY KEY,
@@ -95,6 +97,19 @@ CREATE TABLE IF NOT EXISTS person_mentions (
 CREATE INDEX IF NOT EXISTS idx_person_mentions_person ON person_mentions(person_id);
 CREATE INDEX IF NOT EXISTS idx_person_mentions_entry ON person_mentions(entry_id);
 
+CREATE TABLE IF NOT EXISTS year_reviews (
+    year INTEGER PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'draft',
+    range_end_date TEXT NOT NULL,
+    stats_json TEXT NOT NULL,
+    ai_json TEXT,
+    letter_to_next_year TEXT,
+    model_used TEXT,
+    generator_version INTEGER NOT NULL DEFAULT 1,
+    generated_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL,
@@ -117,6 +132,8 @@ function seedDefaultSettings(sqlite: Database.Database) {
   );
 
   const defaults: Array<[string, unknown]> = [
+    ["onboarding_completed", false],
+    ["schema_version", CURRENT_SCHEMA_VERSION],
     ["day_cutoff_hour", 4],
     ["theme", "night"],
     [
@@ -135,6 +152,11 @@ function seedDefaultSettings(sqlite: Database.Database) {
     ["clipboard_shortcut", "CommandOrControl+Shift+D"],
     ["clipboard_mode", "confirm"],
     ["hide_to_tray_on_close", true],
+    ["auto_backup_enabled", false],
+    ["auto_backup_keep_count", 4],
+    ["auto_backup_include_audio", false],
+    ["auto_backup_dir", ""],
+    ["auto_backup_last_at", 0],
   ];
 
   const tx = sqlite.transaction(() => {
@@ -143,6 +165,32 @@ function seedDefaultSettings(sqlite: Database.Database) {
     }
   });
   tx();
+}
+
+function runSchemaMigrations(sqlite: Database.Database): void {
+  // Always ensure year_reviews exists for upgraded V1/V1.1 databases
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS year_reviews (
+      year INTEGER PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'draft',
+      range_end_date TEXT NOT NULL,
+      stats_json TEXT NOT NULL,
+      ai_json TEXT,
+      letter_to_next_year TEXT,
+      model_used TEXT,
+      generator_version INTEGER NOT NULL DEFAULT 1,
+      generated_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  sqlite
+    .prepare(
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES ('schema_version', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .run(JSON.stringify(CURRENT_SCHEMA_VERSION), Date.now());
 }
 
 function getHolder(): DbHolder {
@@ -161,6 +209,7 @@ function getHolder(): DbHolder {
 
   sqlite.exec(INIT_SQL);
   seedDefaultSettings(sqlite);
+  runSchemaMigrations(sqlite);
 
   const db = drizzle(sqlite, { schema });
   holder = { sqlite, db, dbPath: targetPath };

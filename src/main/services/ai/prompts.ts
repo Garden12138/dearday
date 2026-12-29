@@ -214,6 +214,71 @@ export const PEOPLE_MOOD_SYSTEM_PROMPT = `请阅读这篇私人日记，提取�
    - **过滤掉一次性泛指的路人或职业代称**（如“快递员”、“出租车司机”、“店员”、“路人”、“网友”），也不要提取影视剧虚构角色或历史名人。
    - 记录该称呼首次出现的自然段索引 \`paragraph_index\`（从 0 开始计数），并用 15～25 个字客观温和地概括当晚与 TA 相关的事或心情。`;
 
+export const MULTI_DAY_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块，字段如下：
+{
+  "is_multi_day": true 或 false,
+  "confidence": 0.0 到 1.0 之间的数字,
+  "reason": "35字以内的简短温和理由",
+  "time_clues": ["标志日期切换的原词"],
+  "suggested_dates": ["YYYY-MM-DD"]
+}`;
+
+export const VOICE_DIARY_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块，字段如下：
+{
+  "diary_content": "符合个人文风、自然分段（段间用两个换行符 \\n\\n）的日记正文，严禁使用列表或标题",
+  "raw_transcript": "忠实记录原话的完整逐字稿（带正常标点）",
+  "mood_label": "2~4字细腻中文心境词",
+  "mood_category": "warm | calm | melancholy | joy | tired | anxious 之一",
+  "mentioned_people": [
+    {
+      "name": "人物称呼",
+      "context_snippet": "15~25字客观温和概括",
+      "sentiment": "warm | joy | calm | miss | conflict | sad 之一"
+    }
+  ]
+}`;
+
+export const PEOPLE_MOOD_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块，字段如下：
+{
+  "mood_label": "2~4字细腻中文心境词",
+  "mood_category": "warm | calm | melancholy | joy | tired | anxious 之一",
+  "mentions": [
+    {
+      "raw_name": "文中出现的人物称呼",
+      "paragraph_index": 0,
+      "context_snippet": "15~25字客观温和概括",
+      "sentiment": "warm | joy | calm | miss | conflict | sad 之一"
+    }
+  ]
+}`;
+
+export const VOICE_VERBATIM_TRANSCRIBE_SYSTEM_PROMPT = `你是一位忠实细致的中文语音听写助手。请将附带的晚间口述录音准确转写为带自然标点的中文逐字稿。
+要求：
+1. 尽量忠实保留说话人的原话、人名、细节与停顿节奏，不要擅自删改事实或进行总结升华。
+2. 仅输出逐字稿正文，不要添加任何说明、前后缀或引号。`;
+
+export function buildVoiceTranscriptToDiaryUserPrompt(params: {
+  localDatetime: string;
+  logicalDate: string;
+  weekdayCn: string;
+  knownPeopleNames: string[];
+  rawTranscript: string;
+}): string {
+  const peopleStr =
+    params.knownPeopleNames.length > 0
+      ? params.knownPeopleNames.join("、")
+      : "暂无";
+  return `当前记录时间：${params.localDatetime}（归属日记日期：${params.logicalDate} ${params.weekdayCn}）
+已知作者日记里常出现的人物名册（若逐字稿中有同音或近似称呼，请优先校正为正确写法）：${peopleStr}
+
+以下是作者今晚口述录音的原始逐字稿：
+<<<TRANSCRIPT_START>>>
+${params.rawTranscript.trim()}
+<<<TRANSCRIPT_END>>>
+
+请严格模仿作者的个人文风，将上述口述整理成今晚的日记正文，并按要求的 JSON 格式输出日记正文、逐字稿、今晚心境与提及的人物。`;
+}
+
 export const PEOPLE_MOOD_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -246,3 +311,202 @@ export const PEOPLE_MOOD_RESPONSE_SCHEMA: Schema = {
   },
   required: ["mood_label", "mood_category", "mentions"],
 };
+
+/* ============================================================================
+ * V1.2 Year Review Prompts (Section 7 & 8 of 03-AI-PROMPTS.md)
+ * ========================================================================== */
+
+export const YEAR_REVIEW_MONTH_SYSTEM_PROMPT = `你是一位安静细心的私人日记整理者。下面是作者某一个月里写下的全部日记（按日期排列，每篇可能被截断）。
+请为这个月做一份简短、忠实的月度提炼，供之后制作年度回望使用。
+
+要求：
+1. 只根据日记里真实写到的内容概括，不推测、不补充、不评价，不写任何鸡汤或升华。
+2. 用第二人称“你”，语气平静温和。
+3. 月度摘要 2～3 句，总字数不超过 90 字，点出这个月最主要的几件事与心境变化。
+4. 关键词 2～4 个，必须是这个月日记里反复出现或分量很重的具体事物、地点、人或状态（如“搬家”“考研”“外婆”“失眠”），不要用“成长”“生活”这类空泛词。`;
+
+export const YEAR_REVIEW_MONTH_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块：
+{
+  "summary": "2～3句、不超过90字的月度摘要",
+  "keywords": ["2～4个具体关键词"],
+  "dominant_mood": "warm | calm | melancholy | joy | tired | anxious 之一",
+  "month_title": "4～8字的月份小标题，如搬进新家的四月"
+}`;
+
+export const YEAR_REVIEW_MONTH_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    summary: { type: Type.STRING },
+    keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+    dominant_mood: {
+      type: Type.STRING,
+      enum: ["warm", "calm", "melancholy", "joy", "tired", "anxious"],
+    },
+    month_title: { type: Type.STRING },
+  },
+  required: ["summary", "keywords", "dominant_mood", "month_title"],
+};
+
+export function buildYearReviewMonthUserPrompt(params: {
+  year: number;
+  month: number;
+  entries: Array<{ logicalDate: string; moodLabel: string | null; content: string }>;
+}): string {
+  const body = params.entries
+    .map(
+      (e) =>
+        `[${e.logicalDate} · 心境：${e.moodLabel || "未标注"}]\n${e.content
+          .trim()
+          .slice(0, 600)}`
+    )
+    .join("\n\n");
+  return `【${params.year} 年 ${params.month} 月 · 共 ${params.entries.length} 篇】\n\n${body}`;
+}
+
+export const YEAR_REVIEW_SUMMARY_SYSTEM_PROMPT = `你是这本私人日记本本身。作者已经在你这里写了一整年。现在请你为作者准备这一年的年度回望。
+
+我会给你：这一年的本地统计数字、各月的月度提炼、以及约 30 篇候选日记（带 id 与开头片段）。
+
+请严格遵守：
+1. 【原话必须真实】所有标注为“原话”的字段（highlights[].quote、quote.text、low_period.quote），必须从对应候选日记片段中逐字摘取一段连续文字（10～60 字），不得改动任何一个字、不得拼接、不得润色；entry_id 必须是候选列表里真实存在的 id。找不到合适原话时宁可少给。
+2. 【调性】安静、克制、温暖。不排名、不比较、不说教、不打鸡血；禁止出现“未来可期”“愿你”“加油”“总而言之”“这一年你成长了很多”这类套话；感叹号全文最多一个。
+3. 【低谷】如果统计中存在低落时期，用一两句话温柔地承认它，再摘一句作者走出来之后写下的原话；不要分析原因，不要安慰过度。若没有明显低谷，low_period 返回 null。
+4. 【关键词】5 个，必须具体（人、地点、事件、习惯、状态），每个配一句不超过 25 字的说明，说明里尽量引用真实发生的细节。
+5. 【年度来信】以“我”（这本日记本）的口吻写给作者，150～250 字，像一位一直安静陪着的老朋友：记得具体的夜晚和小事，不总结人生、不提要求，结尾自然收住。
+6. 【年度心境词】2～4 字，富有文学感（如“释怀”“慢慢变好”“在路上”）。
+7. 【视觉插画意象与音乐氛围】同时为这一年设计 3 幅无文字的治愈电影感插画描述（visual_scenes：cover_prompt 封面夜色、highlight_prompt 高光意象、ending_prompt 黎明/结尾收束）与一个整体配乐气质 music_mood（四选一：warm_piano / rainy_lofi / starlight_ambient / bright_kalimba）。插画描述必须用英文写给绘图模型，严禁出现任何文字、字母、水印、真实人名或具体隐私细节，保持深夜暖炭褐底色与琥珀柔光氛围。`;
+
+export const YEAR_REVIEW_SUMMARY_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块：
+{
+  "year_mood_word": "2～4字年度心境词",
+  "keywords": [{ "word": "具体关键词", "note": "不超过25字的说明" }],
+  "highlights": [{ "entry_id": "候选列表中的真实id", "title": "6～12字小标题", "quote": "从该日记逐字摘取的原话" }],
+  "quote": { "entry_id": "候选列表中的真实id", "text": "逐字摘取的年度一句话" },
+  "low_period": null 或 { "intro": "温柔承认低谷的一两句话", "entry_id": "候选列表中的真实id", "quote": "走出低谷后写下的原话" },
+  "letter": "150～250字的年度来信",
+  "music_mood": "warm_piano | rainy_lofi | starlight_ambient | bright_kalimba 之一",
+  "visual_scenes": {
+    "cover_prompt": "无文字温暖治愈电影感封面插画英文描述",
+    "highlight_prompt": "无文字年度高光意象插画英文描述",
+    "ending_prompt": "无文字安静结尾插画英文描述"
+  }
+}`;
+
+export const YEAR_REVIEW_SUMMARY_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    year_mood_word: { type: Type.STRING },
+    keywords: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          word: { type: Type.STRING },
+          note: { type: Type.STRING },
+        },
+        required: ["word", "note"],
+      },
+    },
+    highlights: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          entry_id: { type: Type.STRING },
+          title: { type: Type.STRING },
+          quote: { type: Type.STRING },
+        },
+        required: ["entry_id", "title", "quote"],
+      },
+    },
+    quote: {
+      type: Type.OBJECT,
+      properties: {
+        entry_id: { type: Type.STRING },
+        text: { type: Type.STRING },
+      },
+      required: ["entry_id", "text"],
+    },
+    low_period: {
+      type: Type.OBJECT,
+      nullable: true,
+      properties: {
+        intro: { type: Type.STRING },
+        entry_id: { type: Type.STRING },
+        quote: { type: Type.STRING },
+      },
+      required: ["intro", "entry_id", "quote"],
+    },
+    letter: { type: Type.STRING },
+    music_mood: {
+      type: Type.STRING,
+      enum: ["warm_piano", "rainy_lofi", "starlight_ambient", "bright_kalimba"],
+    },
+    visual_scenes: {
+      type: Type.OBJECT,
+      properties: {
+        cover_prompt: { type: Type.STRING },
+        highlight_prompt: { type: Type.STRING },
+        ending_prompt: { type: Type.STRING },
+      },
+      required: ["cover_prompt", "highlight_prompt", "ending_prompt"],
+    },
+  },
+  required: ["year_mood_word", "keywords", "highlights", "quote", "letter"],
+};
+
+export function buildYearReviewSummaryUserPrompt(params: {
+  year: number;
+  nights: number;
+  totalChars: number;
+  audioMinutes: number;
+  peakHour: string;
+  latestNight: string;
+  longestStreak: string;
+  topMoodLabels: string;
+  monthlyMoods: string;
+  lowPeriodRange: string;
+  topPeople: string;
+  cities: string;
+  monthlyDigests: Array<{
+    month: number;
+    monthTitle: string;
+    summary: string;
+    keywords: string[];
+  }>;
+  candidates: Array<{
+    id: string;
+    logicalDate: string;
+    isStarred: boolean;
+    excerpt: string;
+  }>;
+}): string {
+  const digestsText = params.monthlyDigests
+    .map(
+      (d) =>
+        `${d.month} 月 ·「${d.monthTitle}」：${d.summary}（关键词：${d.keywords.join("、")}）`
+    )
+    .join("\n");
+
+  const candidatesText = params.candidates
+    .map(
+      (c) =>
+        `<<<id=${c.id} · ${c.logicalDate}${c.isStarred ? " · ★" : ""}>>>\n${c.excerpt}`
+    )
+    .join("\n\n");
+
+  return `【${params.year} 年 · 本地统计】
+- 写下的夜晚：${params.nights} 个；总字数：${params.totalChars}；录音：${params.audioMinutes} 分钟
+- 最常落笔时段：${params.peakHour}；最晚一次：${params.latestNight}
+- 最长连续记录：${params.longestStreak}
+- 心境词 Top 3：${params.topMoodLabels}；各月主心境：${params.monthlyMoods}
+- 低落时期：${params.lowPeriodRange}
+- 被提起最多的人：${params.topPeople}
+- 写过日记的城市：${params.cities}
+
+【月度提炼】
+${digestsText || "（暂无月度提炼）"}
+
+【候选日记】
+${candidatesText}`;
+}

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import type {
@@ -12,6 +13,7 @@ import type {
 } from "@shared/types";
 
 export type SettingsTab = "general" | "ai" | "data" | "external";
+export type WorkshopPanel = "import" | "multiday" | "style" | "memory";
 
 export type AppRoute =
   | { view: "tonight" }
@@ -20,6 +22,9 @@ export type AppRoute =
   | { view: "people" }
   | { view: "person"; personId: string }
   | { view: "entry"; entryId: string }
+  | { view: "yearReview" }
+  | { view: "yearReviewPlayer"; year: number }
+  | { view: "workshop"; panel?: WorkshopPanel }
   | { view: "settings"; tab?: SettingsTab };
 
 interface DesktopContextValue {
@@ -30,6 +35,8 @@ interface DesktopContextValue {
   theme: "night" | "paper";
   totalNights: number;
   flaggedCount: number;
+  pendingMemoryCount: number;
+  hasWorkshopPending: boolean;
   dataRevision: number;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
@@ -38,6 +45,15 @@ interface DesktopContextValue {
   updateLocalSettings: (next: AppSettingsDTO) => void;
   clipboardCapture: ClipboardCaptureEvent | null;
   closeClipboardCapture: () => void;
+  onboardingOpen: boolean;
+  openOnboarding: () => void;
+  closeOnboarding: () => void;
+  exportBackupOpen: boolean;
+  openExportBackup: () => void;
+  closeExportBackup: () => void;
+  restoreFilePath: string | null;
+  openRestoreFile: (filePath: string) => void;
+  closeRestoreFile: () => void;
 }
 
 const DesktopContext = createContext<DesktopContextValue>({
@@ -48,6 +64,8 @@ const DesktopContext = createContext<DesktopContextValue>({
   theme: "night",
   totalNights: 0,
   flaggedCount: 0,
+  pendingMemoryCount: 0,
+  hasWorkshopPending: false,
   dataRevision: 0,
   sidebarCollapsed: false,
   toggleSidebar: () => {},
@@ -56,6 +74,15 @@ const DesktopContext = createContext<DesktopContextValue>({
   updateLocalSettings: () => {},
   clipboardCapture: null,
   closeClipboardCapture: () => {},
+  onboardingOpen: false,
+  openOnboarding: () => {},
+  closeOnboarding: () => {},
+  exportBackupOpen: false,
+  openExportBackup: () => {},
+  closeExportBackup: () => {},
+  restoreFilePath: null,
+  openRestoreFile: () => {},
+  closeRestoreFile: () => {},
 });
 
 export function DesktopProvider({ children }: { children: React.ReactNode }) {
@@ -65,10 +92,15 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"night" | "paper">("night");
   const [totalNights, setTotalNights] = useState(0);
   const [flaggedCount, setFlaggedCount] = useState(0);
+  const [pendingMemoryCount, setPendingMemoryCount] = useState(0);
   const [dataRevision, setDataRevision] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [clipboardCapture, setClipboardCapture] =
     useState<ClipboardCaptureEvent | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [exportBackupOpen, setExportBackupOpen] = useState(false);
+  const [restoreFilePath, setRestoreFilePath] = useState<string | null>(null);
+  const checkedOnboardingRef = useRef(false);
 
   const applyTheme = useCallback((t: "night" | "paper") => {
     setTheme(t);
@@ -77,18 +109,30 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [sRes, eRes] = await Promise.all([
+      const [sRes, eRes, bRes] = await Promise.all([
         window.dearday.settings.get(),
         window.dearday.entries.list({ limit: 1 }),
+        window.dearday.batch.getStatus().catch(() => null),
       ]);
+      const nights = eRes?.totalNights ?? 0;
       if (sRes?.settings) {
         setSettings(sRes.settings);
         setRuntime(sRes.runtime);
         applyTheme(sRes.settings.theme === "paper" ? "paper" : "night");
+
+        if (!checkedOnboardingRef.current) {
+          checkedOnboardingRef.current = true;
+          if (!sRes.settings.onboardingCompleted && nights === 0) {
+            setOnboardingOpen(true);
+          }
+        }
       }
       if (eRes) {
-        setTotalNights(eRes.totalNights ?? 0);
+        setTotalNights(nights);
         setFlaggedCount(eRes.flaggedCount ?? 0);
+      }
+      if (bRes) {
+        setPendingMemoryCount(bRes.pending ?? 0);
       }
     } catch {
       // ignore transiently
@@ -99,7 +143,6 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
     void refreshMeta();
   }, [refreshMeta]);
 
-  // Listen to native macOS main-process pushes (external MCP/ingest sync, menu nav, Cmd+\, Cmd+Shift+D)
   useEffect(() => {
     const offEntries = window.dearday.onEntriesChanged(() => {
       setDataRevision((v) => v + 1);
@@ -113,10 +156,18 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
       else if (target === "timeline") setRoute({ view: "timeline" });
       else if (target === "calendar") setRoute({ view: "calendar" });
       else if (target === "people") setRoute({ view: "people" });
+      else if (target === "yearReview") setRoute({ view: "yearReview" });
+      else if (target === "workshop") setRoute({ view: "workshop" });
       else if (target === "settings") setRoute({ view: "settings", tab: "general" });
     });
     const offClip = window.dearday.onClipboardCapture((payload) => {
       setClipboardCapture(payload);
+    });
+    const offOpenBackup = window.dearday.backup.onOpenBackupFile((filePath) => {
+      if (filePath) setRestoreFilePath(filePath);
+    });
+    const offOpenExport = window.dearday.backup.onOpenExportModal(() => {
+      setExportBackupOpen(true);
     });
 
     return () => {
@@ -124,10 +175,11 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
       offToggle();
       offNav();
       offClip();
+      offOpenBackup();
+      offOpenExport();
     };
   }, [refreshMeta]);
 
-  // Also support Cmd+\ directly inside renderer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
@@ -158,6 +210,10 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
     [applyTheme]
   );
 
+  const hasWorkshopPending =
+    flaggedCount > 0 ||
+    (Boolean(settings?.ai.hasAnyConfiguredProvider) && pendingMemoryCount > 0);
+
   return (
     <DesktopContext.Provider
       value={{
@@ -168,6 +224,8 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
         theme,
         totalNights,
         flaggedCount,
+        pendingMemoryCount,
+        hasWorkshopPending,
         dataRevision,
         sidebarCollapsed,
         toggleSidebar: () => setSidebarCollapsed((p) => !p),
@@ -176,6 +234,15 @@ export function DesktopProvider({ children }: { children: React.ReactNode }) {
         updateLocalSettings,
         clipboardCapture,
         closeClipboardCapture: () => setClipboardCapture(null),
+        onboardingOpen,
+        openOnboarding: () => setOnboardingOpen(true),
+        closeOnboarding: () => setOnboardingOpen(false),
+        exportBackupOpen,
+        openExportBackup: () => setExportBackupOpen(true),
+        closeExportBackup: () => setExportBackupOpen(false),
+        restoreFilePath,
+        openRestoreFile: (fp) => setRestoreFilePath(fp),
+        closeRestoreFile: () => setRestoreFilePath(null),
       }}
     >
       {children}
