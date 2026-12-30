@@ -273,6 +273,8 @@ function buildDefaultAiConfig(): StoredAiConfig {
         fast: null,
         embedding: null,
         image: null,
+        music: null,
+        video: null,
       },
       quickModels: [],
     },
@@ -314,6 +316,8 @@ function getStoredAiConfig(): StoredAiConfig {
           ? raw.routing.tasks.embedding
           : null,
         image: raw.routing?.tasks?.image?.model ? raw.routing.tasks.image : null,
+        music: raw.routing?.tasks?.music?.model ? raw.routing.tasks.music : null,
+        video: raw.routing?.tasks?.video?.model ? raw.routing.tasks.video : null,
       },
       quickModels: Array.isArray(raw.routing?.quickModels)
         ? raw.routing.quickModels.filter(
@@ -364,6 +368,8 @@ function resolveSlotsFromConfig(cfg: StoredAiConfig): {
   fast: AiModelSlot;
   embedding: AiModelSlot | null;
   image: AiModelSlot | null;
+  music: AiModelSlot | null;
+  video: AiModelSlot | null;
 } {
   const activeId = cfg.routing.activeProviderId;
   const activePreset = AI_PROVIDER_PRESETS[activeId];
@@ -477,7 +483,75 @@ function resolveSlotsFromConfig(cfg: StoredAiConfig): {
     }
   }
 
-  return { writing, voice, fast, embedding, image };
+  // Music slot resolution:
+  // 1) Explicit per-task override
+  // 2) Active provider's defaultMusicModel (if supported & configured)
+  // 3) Any other configured music-capable provider (gemini)
+  let music: AiModelSlot | null = null;
+  if (cfg.routing.useCustomPerTask && cfg.routing.tasks.music?.model) {
+    music = cfg.routing.tasks.music;
+  } else if (
+    activePreset.supportsMusicGeneration &&
+    activePreset.defaultMusicModel &&
+    isProviderConfigured(activeId)
+  ) {
+    music = {
+      providerId: activeId,
+      model: activePreset.defaultMusicModel,
+    };
+  }
+  if (!music) {
+    const musicFallbackOrder: AiProviderId[] = ["gemini"];
+    for (const pid of musicFallbackOrder) {
+      if (
+        isProviderConfigured(pid) &&
+        AI_PROVIDER_PRESETS[pid].supportsMusicGeneration &&
+        AI_PROVIDER_PRESETS[pid].defaultMusicModel
+      ) {
+        music = {
+          providerId: pid,
+          model: AI_PROVIDER_PRESETS[pid].defaultMusicModel,
+        };
+        break;
+      }
+    }
+  }
+
+  // Video slot resolution:
+  // 1) Explicit per-task override
+  // 2) Active provider's defaultVideoModel (if supported & configured)
+  // 3) Any other configured video-capable provider (gemini)
+  let video: AiModelSlot | null = null;
+  if (cfg.routing.useCustomPerTask && cfg.routing.tasks.video?.model) {
+    video = cfg.routing.tasks.video;
+  } else if (
+    activePreset.supportsVideoGeneration &&
+    activePreset.defaultVideoModel &&
+    isProviderConfigured(activeId)
+  ) {
+    video = {
+      providerId: activeId,
+      model: activePreset.defaultVideoModel,
+    };
+  }
+  if (!video) {
+    const videoFallbackOrder: AiProviderId[] = ["gemini"];
+    for (const pid of videoFallbackOrder) {
+      if (
+        isProviderConfigured(pid) &&
+        AI_PROVIDER_PRESETS[pid].supportsVideoGeneration &&
+        AI_PROVIDER_PRESETS[pid].defaultVideoModel
+      ) {
+        video = {
+          providerId: pid,
+          model: AI_PROVIDER_PRESETS[pid].defaultVideoModel,
+        };
+        break;
+      }
+    }
+  }
+
+  return { writing, voice, fast, embedding, image, music, video };
 }
 
 export function resolveTaskSlot(task: AiTaskKind): AiModelSlot | null {
@@ -680,7 +754,9 @@ export function saveAiRouting(
       nextTasks.voice?.model ||
       nextTasks.fast?.model ||
       nextTasks.embedding?.model ||
-      nextTasks.image?.model
+      nextTasks.image?.model ||
+      nextTasks.music?.model ||
+      nextTasks.video?.model
   );
 
   cfg.routing = {

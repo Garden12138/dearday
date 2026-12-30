@@ -8,6 +8,8 @@ export {
   generateStructuredJson,
   embedText,
   generateImage,
+  generateMusic,
+  generateVideo,
   processVoiceToDiary,
   formatSlotLabel,
 } from "./gateway";

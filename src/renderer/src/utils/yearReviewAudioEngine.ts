@@ -16,11 +16,14 @@ export const SOUNDTRACK_THEMES: Array<{
   { id: "bright_kalimba", label: "晴昼拨弦", desc: "清透音色，轻盈明亮" },
 ];
 
+export type YearReviewAudioSource = "custom" | "ai_theme" | "procedural";
+
 export interface YearReviewAudioState {
   playing: boolean;
   muted: boolean;
   themeId: YearReviewSoundtrackThemeId;
   usingCustomBgm: boolean;
+  audioSource: YearReviewAudioSource;
   rainLayer: boolean;
 }
 
@@ -117,7 +120,10 @@ export class YearReviewAudioEngine {
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
   private customSource: AudioBufferSourceNode | null = null;
-  private customBuffer: AudioBuffer | null = null;
+  private fileBufferCache = new Map<string, AudioBuffer>();
+  private aiThemeAudioRelPath: string | null = null;
+  private forceProcedural = false;
+  private ducked = false;
   private stepTimer: ReturnType<typeof setInterval> | null = null;
   private barIndex = 0;
   private rng = createRng(42);
@@ -129,10 +135,12 @@ export class YearReviewAudioEngine {
 
   constructor(
     soundtrack: YearReviewSoundtrack,
-    monthlyMoods: YearReviewMonthlyMood[]
+    monthlyMoods: YearReviewMonthlyMood[],
+    aiThemeAudioRelPath?: string | null
   ) {
     this.soundtrack = { ...soundtrack };
     this.monthlyMoods = monthlyMoods;
+    this.aiThemeAudioRelPath = aiThemeAudioRelPath || null;
     this.rng = createRng(soundtrack.seed);
   }
 
@@ -341,24 +349,40 @@ export class YearReviewAudioEngine {
     }
   }
 
-  private async tryStartCustomBgm(): Promise<boolean> {
-    const rel = this.soundtrack.customAudioRelPath;
-    if (!rel) return false;
+  private getActiveFileCandidate(): {
+    relPath: string;
+    source: "custom" | "ai_theme";
+  } | null {
+    if (this.forceProcedural) return null;
+    if (this.soundtrack.customAudioRelPath) {
+      return { relPath: this.soundtrack.customAudioRelPath, source: "custom" };
+    }
+    if (this.aiThemeAudioRelPath) {
+      return { relPath: this.aiThemeAudioRelPath, source: "ai_theme" };
+    }
+    return null;
+  }
+
+  private async tryStartPreferredFileBgm(): Promise<boolean> {
+    const candidate = this.getActiveFileCandidate();
+    if (!candidate) return false;
     const ctx = this.ensureContext();
     try {
-      if (!this.customBuffer) {
-        const url = `dearday-media://local/${rel
+      let decoded = this.fileBufferCache.get(candidate.relPath);
+      if (!decoded) {
+        const url = `dearday-media://local/${candidate.relPath
           .split("/")
           .map(encodeURIComponent)
           .join("/")}`;
         const res = await fetch(url);
         if (!res.ok) return false;
         const arr = await res.arrayBuffer();
-        this.customBuffer = await ctx.decodeAudioData(arr);
+        decoded = await ctx.decodeAudioData(arr);
+        this.fileBufferCache.set(candidate.relPath, decoded);
       }
       this.stopCustomBgm();
       const src = ctx.createBufferSource();
-      src.buffer = this.customBuffer;
+      src.buffer = decoded;
       src.loop = true;
       if (this.masterGain) {
         src.connect(this.masterGain);
@@ -401,8 +425,8 @@ export class YearReviewAudioEngine {
     this.stopCustomBgm();
     this.stopRain();
 
-    const startedCustom = await this.tryStartCustomBgm();
-    if (startedCustom) return;
+    const startedFile = await this.tryStartPreferredFileBgm();
+    if (startedFile) return;
 
     this.startRainIfNeeded();
     this.scheduleBar();
@@ -424,20 +448,28 @@ export class YearReviewAudioEngine {
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
-    if (!this.soundtrack.customAudioRelPath && !this.stepTimer) {
+    if (!this.getActiveFileCandidate() && !this.stepTimer) {
       this.scheduleBar();
       const beatSec = 60 / Math.max(48, Math.min(100, this.soundtrack.bpm || 68));
       this.stepTimer = setInterval(() => this.scheduleBar(), Math.round(beatSec * 4 * 1000));
     }
   }
 
+  private applyGainTarget(timeConstant = 0.08): void {
+    if (!this.ctx || !this.masterGain) return;
+    const target = this.muted ? 0.0001 : this.ducked ? 0.14 : 0.72;
+    this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, timeConstant);
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.ctx && this.masterGain) {
-      const target = muted ? 0.0001 : 0.72;
-      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
-    }
+    this.applyGainTarget(0.08);
+  }
+
+  setDucked(ducked: boolean): void {
+    this.ducked = ducked;
+    this.applyGainTarget(0.18);
   }
 
   setTheme(themeId: YearReviewSoundtrackThemeId): void {
@@ -447,25 +479,41 @@ export class YearReviewAudioEngine {
       starlight_ambient: 58,
       bright_kalimba: 82,
     };
+    this.forceProcedural = true;
     this.soundtrack = {
       ...this.soundtrack,
       themeId,
       bpm: bpmMap[themeId],
       rainLayer: themeId === "rainy_lofi",
-      customAudioRelPath: null,
     };
-    this.customBuffer = null;
+    if (this.playing) {
+      void this.start();
+    }
+  }
+
+  usePreferredFileTrack(): void {
+    this.forceProcedural = false;
     if (this.playing) {
       void this.start();
     }
   }
 
   setCustomAudioRelPath(relPath: string | null): void {
+    this.forceProcedural = false;
     this.soundtrack = {
       ...this.soundtrack,
       customAudioRelPath: relPath,
     };
-    this.customBuffer = null;
+    if (relPath) this.fileBufferCache.delete(relPath);
+    if (this.playing) {
+      void this.start();
+    }
+  }
+
+  setAiThemeAudioRelPath(relPath: string | null): void {
+    this.forceProcedural = false;
+    this.aiThemeAudioRelPath = relPath;
+    if (relPath) this.fileBufferCache.delete(relPath);
     if (this.playing) {
       void this.start();
     }
@@ -488,11 +536,13 @@ export class YearReviewAudioEngine {
   }
 
   getState(): YearReviewAudioState {
+    const cand = this.getActiveFileCandidate();
     return {
       playing: this.playing,
       muted: this.muted,
       themeId: this.soundtrack.themeId,
-      usingCustomBgm: Boolean(this.soundtrack.customAudioRelPath),
+      usingCustomBgm: cand?.source === "custom",
+      audioSource: cand?.source || "procedural",
       rainLayer: this.soundtrack.rainLayer,
     };
   }

@@ -1,7 +1,8 @@
+import { execFile } from "child_process";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import AdmZip from "adm-zip";
+import yauzl from "yauzl";
 import { eq } from "drizzle-orm";
 import { formatSlotLabel, generateStructuredJson } from "./ai/gateway";
 import {
@@ -128,48 +129,152 @@ function parseDayOneLocation(raw?: DayOneRawLocation): LocationInfo | null {
   };
 }
 
-export function extractDayOneJsonFromFilePath(filePath: string): {
-  parsed: DayOneExportJson;
-  rawJsonText: string;
-  filename: string;
-} {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`未找到文件：${filePath}`);
-  }
-  const fileBuffer = fs.readFileSync(filePath);
-  const filename = path.basename(filePath);
-  return { ...extractDayOneJsonFromBuffer(fileBuffer, filename), filename };
+function pickPreferredDayOneEntry(names: string[]): string | null {
+  const clean = names.filter((n) => {
+    if (!n || n.endsWith("/")) return false;
+    const lower = n.toLowerCase();
+    if (lower.startsWith("__macosx/") || lower.includes("/__macosx/")) {
+      return false;
+    }
+    const base = path.basename(n);
+    if (base.startsWith("._")) return false;
+    return true;
+  });
+  const exactJournal = clean.find(
+    (n) => path.basename(n).toLowerCase() === "journal.json"
+  );
+  if (exactJournal) return exactJournal;
+  const endsJournal = clean.find((n) =>
+    n.toLowerCase().endsWith("journal.json")
+  );
+  if (endsJournal) return endsJournal;
+  const fallback = clean.find((n) => n.toLowerCase().endsWith(".json"));
+  return fallback ?? null;
 }
 
-export function extractDayOneJsonFromBuffer(
-  fileBuffer: Buffer,
-  filename: string
-): { parsed: DayOneExportJson; rawJsonText: string } {
-  let jsonText = "";
-  const lower = filename.toLowerCase();
+function readJsonEntryWithYauzl(zipfile: yauzl.ZipFile): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const entriesList: yauzl.Entry[] = [];
+    let settled = false;
 
-  if (lower.endsWith(".zip")) {
-    const zip = new AdmZip(fileBuffer);
-    const zipEntries = zip.getEntries();
-    const preferred =
-      zipEntries.find(
-        (z) =>
-          !z.isDirectory && z.entryName.toLowerCase().endsWith("journal.json")
-      ) ||
-      zipEntries.find(
-        (z) =>
-          !z.isDirectory &&
-          z.entryName.toLowerCase().endsWith(".json") &&
-          !z.entryName.startsWith("__MACOSX")
-      );
-    if (!preferred) {
-      throw new Error("ZIP 压缩包中未找到 Day One 的 Journal.json 文件");
-    }
-    jsonText = preferred.getData().toString("utf8");
-  } else {
-    jsonText = fileBuffer.toString("utf8");
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      try {
+        zipfile.close();
+      } catch {
+        // ignore
+      }
+      reject(err);
+    };
+
+    zipfile.on("error", fail);
+    zipfile.on("entry", (entry) => {
+      entriesList.push(entry);
+      zipfile.readEntry();
+    });
+
+    zipfile.on("end", () => {
+      if (settled) return;
+      const names = entriesList.map((e) => e.fileName);
+      const preferredName = pickPreferredDayOneEntry(names);
+      if (!preferredName) {
+        fail(new Error("ZIP 压缩包中未找到 Day One 的 Journal.json 文件"));
+        return;
+      }
+      const target = entriesList.find((e) => e.fileName === preferredName)!;
+      zipfile.openReadStream(target, (streamErr, readStream) => {
+        if (streamErr || !readStream) {
+          fail(streamErr || new Error("无法读取压缩包内的日记文件"));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        readStream.on("data", (chunk: Buffer) => chunks.push(chunk));
+        readStream.on("error", fail);
+        readStream.on("end", () => {
+          if (settled) return;
+          settled = true;
+          try {
+            zipfile.close();
+          } catch {
+            // ignore
+          }
+          resolve(Buffer.concat(chunks).toString("utf8"));
+        });
+      });
+    });
+
+    zipfile.readEntry();
+  });
+}
+
+function openYauzlFromFile(filePath: string): Promise<yauzl.ZipFile> {
+  return new Promise((resolve, reject) => {
+    yauzl.open(
+      filePath,
+      { lazyEntries: true, autoClose: false, decodeStrings: true },
+      (err, zipfile) => {
+        if (err || !zipfile) {
+          reject(err || new Error("无法打开 ZIP 文件"));
+          return;
+        }
+        resolve(zipfile);
+      }
+    );
+  });
+}
+
+function openYauzlFromBuffer(fileBuffer: Buffer): Promise<yauzl.ZipFile> {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(
+      fileBuffer,
+      { lazyEntries: true, decodeStrings: true },
+      (err, zipfile) => {
+        if (err || !zipfile) {
+          reject(err || new Error("无法解析 ZIP 缓冲区"));
+          return;
+        }
+        resolve(zipfile);
+      }
+    );
+  });
+}
+
+function execFileAsync(
+  cmd: string,
+  args: string[],
+  maxBuffer = 256 * 1024 * 1024
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer, encoding: "utf8" }, (err, stdout) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+async function extractDayOneJsonWithSystemUnzip(
+  filePath: string
+): Promise<string> {
+  const listOut = await execFileAsync("/usr/bin/unzip", ["-Z1", filePath]);
+  const names = listOut
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const preferredName = pickPreferredDayOneEntry(names);
+  if (!preferredName) {
+    throw new Error("ZIP 压缩包中未找到 Day One 的 Journal.json 文件");
   }
+  return execFileAsync("/usr/bin/unzip", ["-p", filePath, preferredName]);
+}
 
+function parseDayOneJsonText(jsonText: string): {
+  parsed: DayOneExportJson;
+  rawJsonText: string;
+} {
   let parsed: DayOneExportJson;
   try {
     parsed = JSON.parse(jsonText) as DayOneExportJson;
@@ -178,10 +283,61 @@ export function extractDayOneJsonFromBuffer(
   }
 
   if (!parsed || !Array.isArray(parsed.entries)) {
-    throw new Error("JSON 结构不符合 Day One 导出规范（缺少 entries 数组）");
+    throw new Error("文件中缺少 entries 数组，不是有效的 Day One 导出格式");
   }
 
   return { parsed, rawJsonText: jsonText };
+}
+
+export async function extractDayOneJsonFromFilePath(filePath: string): Promise<{
+  parsed: DayOneExportJson;
+  rawJsonText: string;
+  filename: string;
+}> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`未找到文件：${filePath}`);
+  }
+  const filename = path.basename(filePath);
+  const lower = filename.toLowerCase();
+
+  let jsonText = "";
+  if (lower.endsWith(".zip")) {
+    try {
+      const zipfile = await openYauzlFromFile(filePath);
+      jsonText = await readJsonEntryWithYauzl(zipfile);
+    } catch (yauzlErr) {
+      if (process.platform !== "win32" && fs.existsSync("/usr/bin/unzip")) {
+        try {
+          jsonText = await extractDayOneJsonWithSystemUnzip(filePath);
+        } catch {
+          throw yauzlErr;
+        }
+      } else {
+        throw yauzlErr;
+      }
+    }
+  } else {
+    jsonText = fs.readFileSync(filePath, "utf8");
+  }
+
+  return { ...parseDayOneJsonText(jsonText), filename };
+}
+
+export async function extractDayOneJsonFromBuffer(
+  fileBuffer: Buffer,
+  filename: string
+): Promise<{ parsed: DayOneExportJson; rawJsonText: string }> {
+  let jsonText = "";
+  const lower = filename.toLowerCase();
+
+  if (lower.endsWith(".zip")) {
+    const zipfile = await openYauzlFromBuffer(fileBuffer);
+    jsonText = await readJsonEntryWithYauzl(zipfile);
+  } else {
+    jsonText = fileBuffer.toString("utf8");
+  }
+
+  return parseDayOneJsonText(jsonText);
 }
 
 export function importDayOneEntries(

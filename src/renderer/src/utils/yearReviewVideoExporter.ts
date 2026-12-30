@@ -485,7 +485,8 @@ export async function exportYearReviewVideo(
         seed: review.year * 97 + review.stats.nights * 13,
         rainLayer: false,
       },
-      review.stats.monthlyMoods
+      review.stats.monthlyMoods,
+      review.ai?.themeMusic?.relPath ?? null
     );
     const dest = audioEngine.createExportAudioStream();
     if (dest) {

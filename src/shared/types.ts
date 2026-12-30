@@ -43,7 +43,14 @@ export type AiProviderId =
 
 export type AiProviderProtocol = "openai_compatible" | "gemini" | "anthropic";
 
-export type AiTaskKind = "writing" | "voice" | "fast" | "embedding" | "image";
+export type AiTaskKind =
+  | "writing"
+  | "voice"
+  | "fast"
+  | "embedding"
+  | "image"
+  | "music"
+  | "video";
 
 export interface AiProviderPreset {
   id: AiProviderId;
@@ -60,14 +67,20 @@ export interface AiProviderPreset {
   defaultFastModel: string;
   defaultEmbeddingModel: string;
   defaultImageModel: string;
+  defaultMusicModel: string;
+  defaultVideoModel: string;
   recommendedWritingModels: string[];
   recommendedFastModels: string[];
   recommendedVoiceModels: string[];
   recommendedEmbeddingModels: string[];
   recommendedImageModels: string[];
+  recommendedMusicModels: string[];
+  recommendedVideoModels: string[];
   supportsAudioInput: boolean;
   supportsEmbedding: boolean;
   supportsImageGeneration: boolean;
+  supportsMusicGeneration: boolean;
+  supportsVideoGeneration: boolean;
 }
 
 export interface AiModelSlot {
@@ -98,6 +111,8 @@ export interface AiRoutingConfig {
     fast: AiModelSlot | null;
     embedding: AiModelSlot | null;
     image: AiModelSlot | null;
+    music: AiModelSlot | null;
+    video: AiModelSlot | null;
   };
   quickModels: AiModelSlot[];
 }
@@ -115,6 +130,8 @@ export interface AiProvidersStateDTO {
     fast: AiModelSlot;
     embedding: AiModelSlot | null;
     image: AiModelSlot | null;
+    music: AiModelSlot | null;
+    video: AiModelSlot | null;
   };
   embeddingMismatch: {
     hasMismatch: boolean;
@@ -368,6 +385,30 @@ export interface YearReviewSoundtrack {
   customAudioRelPath?: string | null;
 }
 
+export interface YearReviewPersonaTheme {
+  title: string;
+  subtitle: string;
+  musicPrompt: string;
+  videoPrompt: string;
+}
+
+export interface YearReviewThemeMusic {
+  relPath: string;
+  mimeType: string;
+  prompt: string;
+  modelLabel: string;
+  notes?: string;
+  generatedAt: number;
+}
+
+export interface YearReviewThemeVideo {
+  relPath: string;
+  mimeType: string;
+  prompt: string;
+  modelLabel: string;
+  generatedAt: number;
+}
+
 export interface YearReviewAiData {
   monthlyDigests: Record<string, YearReviewMonthlyDigest>;
   yearMoodWord: string;
@@ -392,6 +433,9 @@ export interface YearReviewAiData {
   letter: string;
   visuals?: YearReviewVisuals;
   soundtrack?: YearReviewSoundtrack;
+  personaTheme?: YearReviewPersonaTheme;
+  themeMusic?: YearReviewThemeMusic | null;
+  themeVideo?: YearReviewThemeVideo | null;
 }
 
 export interface YearReviewDTO {
@@ -428,7 +472,15 @@ export interface YearReviewArchiveItem {
 
 export interface YearReviewProgressEvent {
   year: number;
-  phase: "stats" | "months" | "summary" | "visuals" | "verify" | "done";
+  phase:
+    | "stats"
+    | "months"
+    | "summary"
+    | "visuals"
+    | "music"
+    | "video"
+    | "verify"
+    | "done";
   percent: number;
   message: string;
 }
@@ -1005,6 +1057,14 @@ export interface DearDayAPI {
       defaultFileName: string;
     }) => Promise<{ canceled: boolean; filePath?: string }>;
     regenerateVisuals: (year: number) => Promise<YearReviewDTO>;
+    generateThemeMusic: (year: number) => Promise<YearReviewDTO>;
+    generateThemeVideo: (year: number) => Promise<YearReviewDTO>;
+    saveThemeVideoCopy: (
+      year: number
+    ) => Promise<{ canceled: boolean; filePath?: string }>;
+    saveThemeMusicCopy: (
+      year: number
+    ) => Promise<{ canceled: boolean; filePath?: string }>;
     pickCustomBgm: (year: number) => Promise<{
       canceled: boolean;
       review?: YearReviewDTO;

@@ -3,12 +3,19 @@ import { motion } from "framer-motion";
 import {
   CloudRain,
   Download,
+  Film,
   Flame,
+  Loader2,
   MapPin,
   Mic,
   Moon,
+  Pause,
+  Play,
+  RefreshCw,
   Sparkles,
   Users,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { MOOD_META, type MoodCategory, type YearReviewDTO } from "@shared/types";
 
@@ -59,6 +66,292 @@ export interface ReviewSlide {
   render: () => React.ReactNode;
 }
 
+function ClosingThemeFilmCard(props: {
+  review: YearReviewDTO;
+  hasVideoModel: boolean;
+  videoModelLabel: string | null;
+  generatingVideo: boolean;
+  videoGenProgress: number;
+  videoGenMessage: string;
+  videoGenError: string | null;
+  onGenerateThemeVideo?: () => void;
+  onSaveThemeVideoCopy?: () => void;
+  onOpenAiSettings?: () => void;
+  onVideoAudioStateChange?: (unmutedPlaying: boolean) => void;
+  onOpenShare: () => void;
+  onExit: () => void;
+}) {
+  const {
+    review,
+    hasVideoModel,
+    videoModelLabel,
+    generatingVideo,
+    videoGenProgress,
+    videoGenMessage,
+    videoGenError,
+    onGenerateThemeVideo,
+    onSaveThemeVideoCopy,
+    onOpenAiSettings,
+    onVideoAudioStateChange,
+    onOpenShare,
+    onExit,
+  } = props;
+  const videoRef = React.useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(true);
+  const [muted, setMuted] = useState(true);
+
+  const theme = review.ai?.personaTheme;
+  const themeVideo = review.ai?.themeVideo;
+  const videoUrl = themeVideo?.relPath
+    ? `dearday-media://local/${themeVideo.relPath
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")}`
+    : null;
+
+  useEffect(() => {
+    onVideoAudioStateChange?.(Boolean(videoUrl && playing && !muted));
+    return () => {
+      onVideoAudioStateChange?.(false);
+    };
+  }, [videoUrl, playing, muted]);
+
+  const togglePlay = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      void el.play();
+      setPlaying(true);
+    } else {
+      el.pause();
+      setPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    const nextMuted = !muted;
+    el.muted = nextMuted;
+    setMuted(nextMuted);
+    if (!nextMuted && el.paused) {
+      void el.play();
+      setPlaying(true);
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[700px] space-y-5 text-center">
+      <div className="space-y-1.5">
+        <div className="text-[11px] tracking-[0.22em] text-[var(--accent-amber)]">
+          人物年度主题短片 · {review.year}
+        </div>
+        <h2 className="font-editorial text-2xl text-[var(--text-primary)] sm:text-3xl">
+          {theme?.title ? `《${theme.title}》` : "谢谢你，又认真生活了一年"}
+        </h2>
+        <p className="text-xs text-[var(--text-secondary)]">
+          {theme?.subtitle ||
+            `${review.year} 年 · ${review.stats.nights} 个被温柔留下的夜晚`}
+        </p>
+      </div>
+
+      {/* Video Player or Cinematic Placeholder */}
+      {videoUrl ? (
+        <div className="group relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black/50 shadow-2xl">
+          <video
+            ref={videoRef}
+            src={videoUrl}
+            autoPlay
+            loop
+            muted={muted}
+            playsInline
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onClick={togglePlay}
+            className="aspect-video w-full cursor-pointer object-cover"
+          />
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/30 to-transparent px-4 py-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-white/25"
+                aria-label={playing ? "暂停短片" : "播放短片"}
+              >
+                {playing ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="ml-0.5 h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] text-white/90 backdrop-blur-xs transition-colors hover:bg-white/25"
+              >
+                {muted ? (
+                  <>
+                    <VolumeX className="h-3 w-3" />
+                    <span>开启原声</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3 w-3 text-[var(--accent-amber)]" />
+                    <span>原声播放中</span>
+                  </>
+                )}
+              </button>
+            </div>
+            {themeVideo?.modelLabel && (
+              <span className="rounded-full bg-black/45 px-2.5 py-0.5 text-[10px] text-white/75 backdrop-blur-xs">
+                {themeVideo.modelLabel}
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 px-6 py-10 shadow-xl backdrop-blur-xs">
+          {/* Subtle film perforation accent */}
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3px] opacity-40"
+            style={{
+              background:
+                "repeating-linear-gradient(90deg, var(--accent-amber) 0 18px, transparent 18px 34px)",
+            }}
+          />
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] opacity-40"
+            style={{
+              background:
+                "repeating-linear-gradient(90deg, var(--accent-amber) 0 18px, transparent 18px 34px)",
+            }}
+          />
+
+          {generatingVideo ? (
+            <div className="mx-auto max-w-[380px] space-y-4">
+              <Loader2 className="mx-auto h-7 w-7 animate-spin text-[var(--accent-amber)]" />
+              <div className="space-y-1">
+                <div className="text-sm font-medium text-[var(--text-primary)]">
+                  {videoGenMessage || "正在渲染你的年度主题短片…"}
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  生成大约需要 1～3 分钟，完成后会自动在这里播放
+                </p>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${Math.max(4, Math.min(100, videoGenProgress))}%`,
+                    backgroundColor: "var(--accent-amber)",
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-[420px] space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-[var(--accent-amber)]/35 bg-[var(--accent-amber-soft)]">
+                <Film className="h-5 w-5 text-[var(--accent-amber)]" />
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-sm text-[var(--text-primary)]">
+                  把这一年的光影，凝成一段 10 秒左右的收官短片
+                </p>
+                <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  {hasVideoModel
+                    ? `将使用 ${videoModelLabel || "已配置视频模型"} 生成 · 约耗时 1～3 分钟，按服务商计费一次`
+                    : "尚未配置视频模型，前往「设置 → AI 模型」添加 Gemini 等支持视频的模型即可开启"}
+                </p>
+              </div>
+              {videoGenError && (
+                <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                  {videoGenError}
+                </p>
+              )}
+              <div className="pt-1">
+                {hasVideoModel ? (
+                  <button
+                    type="button"
+                    onClick={onGenerateThemeVideo}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-medium shadow-sm transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: "var(--accent-amber)",
+                      color: "#151311",
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>生成年度主题短片</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenAiSettings}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-amber)]/45 bg-[var(--accent-amber-soft)] px-4 py-2 text-xs text-[var(--accent-amber)]"
+                  >
+                    <span>前往设置配置视频模型</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {videoUrl && videoGenError && (
+        <p className="text-[11px] text-rose-300">{videoGenError}</p>
+      )}
+
+      <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+        {videoUrl && (
+          <>
+            <button
+              type="button"
+              disabled={generatingVideo}
+              onClick={onGenerateThemeVideo}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/80 px-4 py-2 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)] disabled:opacity-50"
+            >
+              {generatingVideo ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{generatingVideo ? "正在生成…" : "重新生成短片"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSaveThemeVideoCopy}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/80 px-4 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-amber)]/45"
+            >
+              <Download className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
+              <span>保存短片</span>
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={onOpenShare}
+          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: videoUrl ? "var(--bg-surface)" : "var(--accent-amber)",
+            color: videoUrl ? "var(--text-primary)" : "#151311",
+            border: videoUrl ? "1px solid var(--border-subtle)" : undefined,
+          }}
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>导出分享图</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExit}
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/80 px-4 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-amber)]/45"
+        >
+          返回归档页
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function buildReviewSlides(params: {
   review: YearReviewDTO;
   letterDraft: string;
@@ -69,6 +362,16 @@ export function buildReviewSlides(params: {
   onOpenShare: () => void;
   onExit: () => void;
   onOpenEntry?: (entryId: string) => void;
+  hasVideoModel?: boolean;
+  videoModelLabel?: string | null;
+  generatingVideo?: boolean;
+  videoGenProgress?: number;
+  videoGenMessage?: string;
+  videoGenError?: string | null;
+  onGenerateThemeVideo?: () => void;
+  onSaveThemeVideoCopy?: () => void;
+  onOpenAiSettings?: () => void;
+  onVideoAudioStateChange?: (unmutedPlaying: boolean) => void;
 }): ReviewSlide[] {
   const { review, onOpenShare, onExit, onOpenEntry } = params;
   const { stats, ai } = review;
@@ -570,31 +873,47 @@ export function buildReviewSlides(params: {
             </div>
           )}
 
-          <div className="grid gap-4 pt-2 sm:grid-cols-2">
-            {stats.rainyNights > 0 && (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-paper)]/60 p-5">
-                <CloudRain className="mx-auto mb-2 h-5 w-5 text-[#8FA89B]" />
-                <div className="font-editorial text-2xl text-[var(--text-primary)]">
-                  {stats.rainyNights} 个雨夜
-                </div>
-                <div className="mt-1 text-xs text-[var(--text-muted)]">
-                  雨声里写下的心事
-                </div>
+          {(stats.rainyNights > 0 || stats.coldestNight) && (() => {
+            const single =
+              Boolean(stats.rainyNights > 0) !== Boolean(stats.coldestNight);
+            return (
+              <div
+                className={
+                  single
+                    ? "mx-auto max-w-[300px] pt-2"
+                    : "grid gap-4 pt-2 sm:grid-cols-2"
+                }
+              >
+                {stats.rainyNights > 0 && (
+                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-paper)]/60 p-5">
+                    <CloudRain className="mx-auto mb-2 h-5 w-5 text-[#8FA89B]" />
+                    <div className="font-editorial text-2xl text-[var(--text-primary)]">
+                      {stats.rainyNights} 个雨夜
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-muted)]">
+                      雨声里写下的心事
+                    </div>
+                  </div>
+                )}
+                {stats.coldestNight && (
+                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-paper)]/60 p-5">
+                    <div className="text-xs text-[var(--text-muted)]">
+                      最冷的一夜
+                    </div>
+                    <div className="font-editorial mt-1 text-2xl text-[var(--text-primary)]">
+                      {stats.coldestNight.tempC}°C
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                      {formatDateCNShort(stats.coldestNight.date)}
+                      {stats.coldestNight.city
+                        ? ` · ${stats.coldestNight.city}`
+                        : ""}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-            {stats.coldestNight && (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-paper)]/60 p-5">
-                <div className="text-xs text-[var(--text-muted)]">最冷的一夜</div>
-                <div className="font-editorial mt-1 text-2xl text-[var(--text-primary)]">
-                  {stats.coldestNight.tempC}°C
-                </div>
-                <div className="mt-1 text-xs text-[var(--text-secondary)]">
-                  {formatDateCNShort(stats.coldestNight.date)}
-                  {stats.coldestNight.city ? ` · ${stats.coldestNight.city}` : ""}
-                </div>
-              </div>
-            )}
-          </div>
+            );
+          })()}
         </div>
       ),
     });
@@ -777,37 +1096,26 @@ export function buildReviewSlides(params: {
     ),
   });
 
-  // Card 15: Closing
+  // Card 15: Closing Persona Theme Film
   slides.push({
     id: "closing",
     accentColor: baseAccent,
     render: () => (
-      <div className="space-y-7 text-center">
-        <div className="font-editorial text-2xl text-[var(--text-primary)] sm:text-3xl">
-          谢谢你，又认真生活了一年
-        </div>
-        <p className="text-xs text-[var(--text-muted)]">
-          {review.year} 年 · {stats.nights} 个被温柔留下的夜晚
-        </p>
-        <div className="flex flex-wrap justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onOpenShare}
-            className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-medium"
-            style={{ backgroundColor: "var(--accent-amber)", color: "#151311" }}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>导出分享图</span>
-          </button>
-          <button
-            type="button"
-            onClick={onExit}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/80 px-5 py-2.5 text-xs text-[var(--text-primary)] hover:border-[var(--accent-amber)]/45"
-          >
-            返回归档页
-          </button>
-        </div>
-      </div>
+      <ClosingThemeFilmCard
+        review={review}
+        hasVideoModel={Boolean(params.hasVideoModel)}
+        videoModelLabel={params.videoModelLabel ?? null}
+        generatingVideo={Boolean(params.generatingVideo)}
+        videoGenProgress={params.videoGenProgress ?? 0}
+        videoGenMessage={params.videoGenMessage ?? ""}
+        videoGenError={params.videoGenError ?? null}
+        onGenerateThemeVideo={params.onGenerateThemeVideo}
+        onSaveThemeVideoCopy={params.onSaveThemeVideoCopy}
+        onOpenAiSettings={params.onOpenAiSettings}
+        onVideoAudioStateChange={params.onVideoAudioStateChange}
+        onOpenShare={onOpenShare}
+        onExit={onExit}
+      />
     ),
   });
 

@@ -70,6 +70,7 @@ import {
   ensureDataDirs,
   getDataDir,
   resolveBundledResource,
+  resolveSafeMediaPath,
   setCustomDataDir,
 } from "./services/paths";
 import {
@@ -112,6 +113,8 @@ import {
   clearYearReviewCustomBgm,
   deleteYearReview,
   generateYearReview,
+  generateYearReviewThemeMusic,
+  generateYearReviewThemeVideo,
   getYearReview,
   listYearReviewArchive,
   regenerateYearReviewVisuals,
@@ -461,7 +464,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
       const filePath = picked.filePaths[0];
       const { parsed, rawJsonText, filename } =
-        extractDayOneJsonFromFilePath(filePath);
+        await extractDayOneJsonFromFilePath(filePath);
       const result = importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
@@ -473,9 +476,13 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(
     "import:fromFilePath",
-    (_e, filePath: string, cutoffMode: DayOneCutoffMode = "smart_cutoff") => {
+    async (
+      _e,
+      filePath: string,
+      cutoffMode: DayOneCutoffMode = "smart_cutoff"
+    ) => {
       const { parsed, rawJsonText, filename } =
-        extractDayOneJsonFromFilePath(filePath);
+        await extractDayOneJsonFromFilePath(filePath);
       const result = importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
@@ -487,13 +494,13 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(
     "import:sampleFixture",
-    (_e, cutoffMode: DayOneCutoffMode = "smart_cutoff") => {
+    async (_e, cutoffMode: DayOneCutoffMode = "smart_cutoff") => {
       const fixturePath = resolveBundledResource(
         "fixtures",
         "sample-dayone.json"
       );
       const { parsed, rawJsonText, filename } =
-        extractDayOneJsonFromFilePath(fixturePath);
+        await extractDayOneJsonFromFilePath(fixturePath);
       const result = importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
@@ -949,6 +956,58 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
   ipcMain.handle("yearReview:regenerateVisuals", async (_e, year: number) => {
     return regenerateYearReviewVisuals(year);
+  });
+
+  ipcMain.handle("yearReview:generateThemeMusic", async (_e, year: number) => {
+    return generateYearReviewThemeMusic(year);
+  });
+
+  ipcMain.handle("yearReview:generateThemeVideo", async (_e, year: number) => {
+    return generateYearReviewThemeVideo(year);
+  });
+
+  ipcMain.handle("yearReview:saveThemeVideoCopy", async (_e, year: number) => {
+    const review = getYearReview(year);
+    const rel = review?.ai?.themeVideo?.relPath;
+    if (!rel) throw new Error("尚未生成年度主题短片");
+    const abs = resolveSafeMediaPath(rel);
+    if (!abs || !fs.existsSync(abs)) throw new Error("未找到已生成的视频文件");
+    const ext = path.extname(abs).replace(/^\./, "") || "mp4";
+    const win = ctx.getMainWindow();
+    const saveOpts: Electron.SaveDialogOptions = {
+      title: "保存年度主题短片",
+      defaultPath: `DearDay-${year}年度主题短片.${ext}`,
+      filters: [{ name: "视频文件", extensions: [ext] }],
+    };
+    const picked = win
+      ? await dialog.showSaveDialog(win, saveOpts)
+      : await dialog.showSaveDialog(saveOpts);
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    fs.copyFileSync(abs, picked.filePath);
+    shell.showItemInFolder(picked.filePath);
+    return { canceled: false, filePath: picked.filePath };
+  });
+
+  ipcMain.handle("yearReview:saveThemeMusicCopy", async (_e, year: number) => {
+    const review = getYearReview(year);
+    const rel = review?.ai?.themeMusic?.relPath;
+    if (!rel) throw new Error("尚未生成年度主题曲");
+    const abs = resolveSafeMediaPath(rel);
+    if (!abs || !fs.existsSync(abs)) throw new Error("未找到已生成的音乐文件");
+    const ext = path.extname(abs).replace(/^\./, "") || "mp3";
+    const win = ctx.getMainWindow();
+    const saveOpts: Electron.SaveDialogOptions = {
+      title: "保存年度主题曲",
+      defaultPath: `DearDay-${year}年度主题曲.${ext}`,
+      filters: [{ name: "音频文件", extensions: [ext] }],
+    };
+    const picked = win
+      ? await dialog.showSaveDialog(win, saveOpts)
+      : await dialog.showSaveDialog(saveOpts);
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    fs.copyFileSync(abs, picked.filePath);
+    shell.showItemInFolder(picked.filePath);
+    return { canceled: false, filePath: picked.filePath };
   });
 
   ipcMain.handle("yearReview:pickCustomBgm", async (_e, year: number) => {

@@ -182,6 +182,14 @@ const api: DearDayAPI = {
       ipcRenderer.invoke("yearReview:saveShareImage", payload),
     regenerateVisuals: (year) =>
       ipcRenderer.invoke("yearReview:regenerateVisuals", year),
+    generateThemeMusic: (year) =>
+      ipcRenderer.invoke("yearReview:generateThemeMusic", year),
+    generateThemeVideo: (year) =>
+      ipcRenderer.invoke("yearReview:generateThemeVideo", year),
+    saveThemeVideoCopy: (year) =>
+      ipcRenderer.invoke("yearReview:saveThemeVideoCopy", year),
+    saveThemeMusicCopy: (year) =>
+      ipcRenderer.invoke("yearReview:saveThemeMusicCopy", year),
     pickCustomBgm: (year) =>
       ipcRenderer.invoke("yearReview:pickCustomBgm", year),
     clearCustomBgm: (year) =>

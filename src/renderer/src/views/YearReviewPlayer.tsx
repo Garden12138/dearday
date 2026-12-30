@@ -10,11 +10,13 @@ import {
   Music,
   Pause,
   Play,
+  Sparkles,
   Upload,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { AI_PROVIDER_PRESETS } from "@shared/ai-presets";
 import { AnimatePresence, motion } from "framer-motion";
 import type {
   YearReviewDTO,
@@ -59,6 +61,20 @@ export function YearReviewPlayer({ year }: { year: number }) {
   const [activeThemeId, setActiveThemeId] =
     useState<YearReviewSoundtrackThemeId>("warm_piano");
   const [usingCustomBgm, setUsingCustomBgm] = useState(false);
+  const [audioSource, setAudioSource] = useState<
+    "custom" | "ai_theme" | "procedural"
+  >("procedural");
+  const [showMusicNotes, setShowMusicNotes] = useState(false);
+
+  // AI Theme Music generation state
+  const [generatingMusic, setGeneratingMusic] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
+
+  // AI Theme Video generation state
+  const [generatingVideo, setGeneratingVideo] = useState(false);
+  const [videoGenProgress, setVideoGenProgress] = useState(0);
+  const [videoGenMessage, setVideoGenMessage] = useState("");
+  const [videoGenError, setVideoGenError] = useState<string | null>(null);
 
   // Illustrations refresh state
   const [refreshingVisuals, setRefreshingVisuals] = useState(false);
@@ -87,6 +103,29 @@ export function YearReviewPlayer({ year }: { year: number }) {
   const videoAbortRef = useRef<AbortController | null>(null);
 
   const hasImageModel = Boolean(settings?.ai.resolvedSlots.image?.model);
+  const musicSlot = settings?.ai.resolvedSlots.music ?? null;
+  const hasMusicModel = Boolean(musicSlot?.model);
+  const musicModelLabel = musicSlot?.model
+    ? `${AI_PROVIDER_PRESETS[musicSlot.providerId]?.shortLabel || musicSlot.providerId} · ${musicSlot.model}`
+    : null;
+  const videoSlot = settings?.ai.resolvedSlots.video ?? null;
+  const hasVideoModel = Boolean(videoSlot?.model);
+  const videoModelLabel = videoSlot?.model
+    ? `${AI_PROVIDER_PRESETS[videoSlot.providerId]?.shortLabel || videoSlot.providerId} · ${videoSlot.model}`
+    : null;
+
+  // Listen to backend progress events for AI theme music / video generation
+  useEffect(() => {
+    return window.dearday.yearReview.onProgress((ev) => {
+      if (ev.year !== year) return;
+      if (ev.phase === "video") {
+        setVideoGenProgress(ev.percent);
+        setVideoGenMessage(ev.message);
+      } else if (ev.phase === "music" && ev.message) {
+        setVisualNotice(ev.message);
+      }
+    });
+  }, [year]);
 
   useEffect(() => {
     setLoading(true);
@@ -116,20 +155,33 @@ export function YearReviewPlayer({ year }: { year: number }) {
       customAudioRelPath: null,
     };
 
+    const aiThemeRel = review.ai?.themeMusic?.relPath ?? null;
     const engine = new YearReviewAudioEngine(
       soundtrack,
-      review.stats.monthlyMoods
+      review.stats.monthlyMoods,
+      aiThemeRel
     );
     audioEngineRef.current = engine;
     setActiveThemeId(soundtrack.themeId);
     setUsingCustomBgm(Boolean(soundtrack.customAudioRelPath));
+    setAudioSource(
+      soundtrack.customAudioRelPath
+        ? "custom"
+        : aiThemeRel
+          ? "ai_theme"
+          : "procedural"
+    );
 
     return () => {
       engine.stopWithFade(380);
       audioEngineRef.current = null;
       setMusicStarted(false);
     };
-  }, [review?.year, review?.ai?.soundtrack?.customAudioRelPath]);
+  }, [
+    review?.year,
+    review?.ai?.soundtrack?.customAudioRelPath,
+    review?.ai?.themeMusic?.relPath,
+  ]);
 
   // Async share poster rendering (supports cover AI illustration when present)
   useEffect(() => {
@@ -179,6 +231,7 @@ export function YearReviewPlayer({ year }: { year: number }) {
   const handleSwitchTheme = async (themeId: YearReviewSoundtrackThemeId) => {
     setActiveThemeId(themeId);
     setUsingCustomBgm(false);
+    setAudioSource("procedural");
     const engine = audioEngineRef.current;
     if (engine) {
       engine.setTheme(themeId);
@@ -190,12 +243,103 @@ export function YearReviewPlayer({ year }: { year: number }) {
     }
   };
 
+  const handleUseAiThemeMusic = async () => {
+    if (!review?.ai?.themeMusic?.relPath) return;
+    setAudioSource("ai_theme");
+    const engine = audioEngineRef.current;
+    if (engine) {
+      engine.usePreferredFileTrack();
+      if (!musicStarted) {
+        await engine.start();
+        setMusicStarted(true);
+        setMusicMuted(false);
+      }
+    }
+  };
+
+  const handleGenerateThemeMusic = async () => {
+    if (!review) return;
+    if (!hasMusicModel) {
+      navigate({ view: "settings", tab: "ai" });
+      return;
+    }
+    setGeneratingMusic(true);
+    setMusicError(null);
+    setVisualNotice("正在谱写你的年度主题曲（约 30～90 秒）…");
+    try {
+      const updated = await window.dearday.yearReview.generateThemeMusic(
+        review.year
+      );
+      setReview(updated);
+      setAudioSource(
+        updated.ai?.soundtrack?.customAudioRelPath ? "custom" : "ai_theme"
+      );
+      setVisualNotice("年度主题曲已生成");
+      setTimeout(() => setVisualNotice(null), 3200);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "年度主题曲生成失败";
+      setMusicError(msg);
+      setVisualNotice(null);
+    } finally {
+      setGeneratingMusic(false);
+    }
+  };
+
+  const handleSaveThemeMusicCopy = async () => {
+    if (!review) return;
+    try {
+      await window.dearday.yearReview.saveThemeMusicCopy(review.year);
+    } catch (e) {
+      setMusicError(e instanceof Error ? e.message : "保存音乐失败");
+    }
+  };
+
+  const handleGenerateThemeVideo = async () => {
+    if (!review) return;
+    if (!hasVideoModel) {
+      navigate({ view: "settings", tab: "ai" });
+      return;
+    }
+    setGeneratingVideo(true);
+    setVideoGenProgress(5);
+    setVideoGenMessage("正在构思年度主题短片画面…");
+    setVideoGenError(null);
+    try {
+      const updated = await window.dearday.yearReview.generateThemeVideo(
+        review.year
+      );
+      setReview(updated);
+      setVisualNotice("年度主题短片已准备就绪");
+      setTimeout(() => setVisualNotice(null), 3200);
+    } catch (e) {
+      setVideoGenError(
+        e instanceof Error ? e.message : "年度主题短片生成失败"
+      );
+    } finally {
+      setGeneratingVideo(false);
+    }
+  };
+
+  const handleSaveThemeVideoCopy = async () => {
+    if (!review) return;
+    try {
+      await window.dearday.yearReview.saveThemeVideoCopy(review.year);
+    } catch (e) {
+      setVideoGenError(e instanceof Error ? e.message : "保存短片失败");
+    }
+  };
+
+  const handleVideoAudioStateChange = (unmutedPlaying: boolean) => {
+    audioEngineRef.current?.setDucked(unmutedPlaying);
+  };
+
   const handlePickCustomBgm = async () => {
     if (!review) return;
     const res = await window.dearday.yearReview.pickCustomBgm(review.year);
     if (!res.canceled && res.review) {
       setReview(res.review);
       setUsingCustomBgm(true);
+      setAudioSource("custom");
       setMusicMenuOpen(false);
       setVisualNotice("已换上你的专属背景音乐");
       setTimeout(() => setVisualNotice(null), 2600);
@@ -208,7 +352,11 @@ export function YearReviewPlayer({ year }: { year: number }) {
     if (updated) {
       setReview(updated);
       setUsingCustomBgm(false);
-      setVisualNotice("已恢复根据 12 个月心境生成的专属旋律");
+      const hasAiTheme = Boolean(updated.ai?.themeMusic?.relPath);
+      setAudioSource(hasAiTheme ? "ai_theme" : "procedural");
+      setVisualNotice(
+        hasAiTheme ? "已切换回 AI 年度主题曲" : "已恢复根据 12 个月心境生成的专属旋律"
+      );
       setTimeout(() => setVisualNotice(null), 2600);
     }
   };
@@ -271,6 +419,16 @@ export function YearReviewPlayer({ year }: { year: number }) {
         onOpenShare: () => setShareOpen(true),
         onExit: handleExit,
         onOpenEntry: (entryId) => navigate({ view: "entry", entryId }),
+        hasVideoModel,
+        videoModelLabel,
+        generatingVideo,
+        videoGenProgress,
+        videoGenMessage,
+        videoGenError,
+        onGenerateThemeVideo: () => void handleGenerateThemeVideo(),
+        onSaveThemeVideoCopy: () => void handleSaveThemeVideoCopy(),
+        onOpenAiSettings: () => navigate({ view: "settings", tab: "ai" }),
+        onVideoAudioStateChange: handleVideoAudioStateChange,
       })
     : [];
 
@@ -562,7 +720,7 @@ export function YearReviewPlayer({ year }: { year: number }) {
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
-                  className="journal-paper absolute right-0 top-full z-40 mt-2 w-60 space-y-2 rounded-2xl p-3 text-xs shadow-2xl"
+                  className="journal-paper absolute right-0 top-full z-40 mt-2 w-72 space-y-2.5 rounded-2xl p-3 text-xs shadow-2xl"
                 >
                   <div className="flex items-center justify-between px-1">
                     <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
@@ -578,15 +736,128 @@ export function YearReviewPlayer({ year }: { year: number }) {
                     </button>
                   </div>
 
+                  {/* AI Theme Music Card */}
+                  <div className="space-y-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/70 p-2.5">
+                    {review.ai?.themeMusic?.relPath ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleUseAiThemeMusic()}
+                          className="flex w-full items-start justify-between gap-2 text-left"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--accent-amber)]">
+                              <Sparkles className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {review.ai.personaTheme?.title
+                                  ? `《${review.ai.personaTheme.title}》`
+                                  : "AI 年度主题曲"}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                              {review.ai.themeMusic.modelLabel}
+                            </div>
+                          </div>
+                          {audioSource === "ai_theme" && (
+                            <span className="shrink-0 rounded-full bg-[var(--accent-amber-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--accent-amber)]">
+                              当前
+                            </span>
+                          )}
+                        </button>
+                        {review.ai.themeMusic.notes && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => setShowMusicNotes((v) => !v)}
+                              className="text-[10px] text-[var(--text-muted)] hover:text-[var(--accent-amber)]"
+                            >
+                              {showMusicNotes ? "收起乐曲说明" : "查看乐曲说明"}
+                            </button>
+                            {showMusicNotes && (
+                              <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                                {review.ai.themeMusic.notes}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={generatingMusic}
+                            onClick={() => void handleGenerateThemeMusic()}
+                            className="flex-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--accent-amber)] disabled:opacity-50"
+                          >
+                            {generatingMusic ? "谱写中…" : "重新生成"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveThemeMusicCopy()}
+                            className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            另存音乐
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                          生成专属年度主题曲
+                        </div>
+                        <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                          {hasMusicModel
+                            ? `将使用 ${musicModelLabel} 创作 · 约耗时 30～90 秒`
+                            : "尚未配置音乐模型，点击前往设置开启"}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={generatingMusic}
+                          onClick={() => void handleGenerateThemeMusic()}
+                          className="flex w-full items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium disabled:opacity-55"
+                          style={{
+                            backgroundColor: hasMusicModel
+                              ? "var(--accent-amber)"
+                              : "var(--accent-amber-soft)",
+                            color: hasMusicModel
+                              ? "#151311"
+                              : "var(--accent-amber)",
+                          }}
+                        >
+                          {generatingMusic ? (
+                            <>
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <span>谱写中…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3 w-3" />
+                              <span>
+                                {hasMusicModel ? "生成年度主题曲" : "去设置配置音乐模型"}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                    {musicError && (
+                      <p className="text-[10px] leading-relaxed text-rose-300">
+                        {musicError}
+                      </p>
+                    )}
+                  </div>
+
                   <div className="space-y-1">
+                    <div className="px-1 text-[10px] text-[var(--text-muted)]">
+                      离线心境旋律（兜底 / 可随时切换）
+                    </div>
                     {SOUNDTRACK_THEMES.map((t) => {
-                      const active = !usingCustomBgm && activeThemeId === t.id;
+                      const active =
+                        audioSource === "procedural" && activeThemeId === t.id;
                       return (
                         <button
                           key={t.id}
                           type="button"
                           onClick={() => void handleSwitchTheme(t.id)}
-                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-surface)]"
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-surface)]"
                           style={{
                             backgroundColor: active
                               ? "var(--accent-amber-soft)"
@@ -620,7 +891,7 @@ export function YearReviewPlayer({ year }: { year: number }) {
                         onClick={() => void handleClearCustomBgm()}
                         className="mt-1.5 w-full text-center text-[10.5px] text-[var(--text-muted)] hover:text-[var(--accent-amber)]"
                       >
-                        恢复专属生成旋律
+                        移除本地音乐
                       </button>
                     )}
                   </div>

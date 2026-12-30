@@ -141,9 +141,17 @@ function getProviderCredentials(
   return { apiKey, baseUrl, protocol: preset.protocol };
 }
 
-function createGeminiSdk(apiKey: string, baseUrl: string): GoogleGenAI {
-  if (baseUrl) {
-    return new GoogleGenAI({ apiKey, httpOptions: { baseUrl } });
+function createGeminiSdk(
+  apiKey: string,
+  baseUrl: string,
+  extra?: { apiVersion?: string; timeout?: number }
+): GoogleGenAI {
+  const httpOptions: Record<string, unknown> = {};
+  if (baseUrl) httpOptions.baseUrl = baseUrl;
+  if (extra?.apiVersion) httpOptions.apiVersion = extra.apiVersion;
+  if (extra?.timeout) httpOptions.timeout = extra.timeout;
+  if (Object.keys(httpOptions).length > 0) {
+    return new GoogleGenAI({ apiKey, httpOptions });
   }
   return new GoogleGenAI({ apiKey });
 }
@@ -331,7 +339,7 @@ export async function listProviderModels(
       let count = 0;
       for await (const m of pager) {
         const cleanName = (m.name || "").replace(/^models\//, "").trim();
-        if (cleanName && /gemini|gemma|embedding/i.test(cleanName)) {
+        if (cleanName && /gemini|gemma|embedding|imagen|lyria|veo/i.test(cleanName)) {
           rawIds.push(cleanName);
         }
         count++;
@@ -1383,4 +1391,352 @@ export async function generateImage(
     return { ...dl, slot };
   }
   throw new Error("生图接口未返回有效图片");
+}
+
+/* ============================================================================
+ * 7. Unified AI Music Generation (`generateMusic`) & Video Generation (`generateVideo`)
+ * ========================================================================== */
+
+export interface GenerateMusicOptions {
+  prompt: string;
+  overrideSlot?: AiModelSlot | null;
+}
+
+export async function generateMusic(
+  options: GenerateMusicOptions
+): Promise<{
+  buffer: Buffer;
+  mimeType: string;
+  lyricsOrNotes?: string;
+  slot: AiModelSlot;
+}> {
+  const prompt = options.prompt.trim();
+  if (!prompt) {
+    throw new Error("音乐生成提示词不能为空");
+  }
+  const slot = options.overrideSlot?.model
+    ? options.overrideSlot
+    : resolveTaskSlot("music");
+
+  if (!slot || !slot.model) {
+    throw new MissingAiConfigError(
+      "尚未配置支持生成音乐的 AI 模型，请在「设置 → AI 模型」中配置（推荐 Gemini lyria-4 或 lyria-3.5）。"
+    );
+  }
+
+  const { apiKey, baseUrl, protocol } = getProviderCredentials(slot.providerId);
+
+  if (protocol !== "gemini") {
+    throw new Error(
+      `当前所选服务商「${AI_PROVIDER_PRESETS[slot.providerId]?.label || slot.providerId}」暂未适配音乐生成，请在「设置 → AI 模型」中选择 Google Gemini（如 lyria-4 / lyria-3.5）。`
+    );
+  }
+
+  const ai = createGeminiSdk(apiKey, baseUrl, {
+    apiVersion: "v1beta",
+    timeout: 300_000,
+  });
+
+  try {
+    const res = await ai.models.generateContent({
+      model: slot.model,
+      contents: prompt,
+      config: {
+        responseModalities: ["AUDIO", "TEXT"],
+      },
+    });
+
+    const parts = res.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find(
+      (p) =>
+        p.inlineData?.data &&
+        (!p.inlineData.mimeType ||
+          p.inlineData.mimeType.toLowerCase().startsWith("audio/") ||
+          p.inlineData.mimeType.toLowerCase().includes("mpeg") ||
+          p.inlineData.mimeType.toLowerCase().includes("wav"))
+    );
+
+    if (!audioPart?.inlineData?.data) {
+      throw new Error(
+        `模型「${slot.model}」未返回音频数据。请确认该模型支持音乐生成且 API 密钥具备对应权限或付费层级。`
+      );
+    }
+
+    const textNotes = parts
+      .map((p) => (typeof p.text === "string" ? p.text.trim() : ""))
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+
+    return {
+      buffer: Buffer.from(audioPart.inlineData.data, "base64"),
+      mimeType: audioPart.inlineData.mimeType || "audio/mpeg",
+      lyricsOrNotes: textNotes || undefined,
+      slot,
+    };
+  } catch (err) {
+    if (err instanceof MissingAiConfigError) throw err;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (
+      rawMsg.includes("未返回音频数据") ||
+      rawMsg.includes("暂未适配音乐生成")
+    ) {
+      throw err instanceof Error ? err : new Error(rawMsg);
+    }
+    if (/403|permission|billing|quota|paid/i.test(rawMsg)) {
+      throw new Error(
+        `音乐生成失败：当前账号可能无权调用「${slot.model}」或未开通对应付费额度。（${rawMsg.slice(0, 160)}）`
+      );
+    }
+    if (/404|not found|unsupported/i.test(rawMsg)) {
+      throw new Error(
+        `音乐模型「${slot.model}」暂不可用，请检查「设置 → AI 模型」中的模型名称（如 lyria-4 / lyria-3.5 / lyria-3-clip-preview）。`
+      );
+    }
+    throw new Error(`年度主题曲生成失败：${rawMsg.slice(0, 220)}`);
+  }
+}
+
+export interface GenerateVideoOptions {
+  prompt: string;
+  aspectRatio?: "16:9" | "9:16";
+  overrideSlot?: AiModelSlot | null;
+  onProgress?: (percent: number, message: string) => void;
+}
+
+async function downloadAuthenticatedVideo(
+  uri: string,
+  apiKey: string,
+  timeoutMs = 120_000
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const sep = uri.includes("?") ? "&" : "?";
+  const authedUrl = uri.includes("key=")
+    ? uri
+    : `${uri}${sep}key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(authedUrl, {
+    headers: { "x-goog-api-key": apiKey },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    // Retry once without query param in case it's a signed CDN URL
+    const retryRes = await fetch(uri, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!retryRes.ok) {
+      throw new Error(`下载生成的年度短片失败（HTTP ${res.status}）`);
+    }
+    const ct = (retryRes.headers.get("content-type") || "video/mp4")
+      .split(";")[0]
+      .trim();
+    return {
+      buffer: Buffer.from(await retryRes.arrayBuffer()),
+      mimeType: ct || "video/mp4",
+    };
+  }
+  const ct = (res.headers.get("content-type") || "video/mp4")
+    .split(";")[0]
+    .trim();
+  return {
+    buffer: Buffer.from(await res.arrayBuffer()),
+    mimeType: ct || "video/mp4",
+  };
+}
+
+function extractVideoPayloadFromInteraction(
+  interaction: unknown
+): { base64?: string; uri?: string; mimeType?: string } | null {
+  if (!interaction || typeof interaction !== "object") return null;
+  const obj = interaction as Record<string, unknown>;
+
+  // Check output_video direct field if present
+  const outVideo = obj.output_video as Record<string, unknown> | undefined;
+  if (outVideo) {
+    const data =
+      typeof outVideo.data === "string"
+        ? outVideo.data
+        : typeof outVideo.videoBytes === "string"
+          ? outVideo.videoBytes
+          : undefined;
+    const uri = typeof outVideo.uri === "string" ? outVideo.uri : undefined;
+    const mimeType =
+      typeof outVideo.mime_type === "string"
+        ? outVideo.mime_type
+        : typeof outVideo.mimeType === "string"
+          ? outVideo.mimeType
+          : "video/mp4";
+    if (data || uri) return { base64: data, uri, mimeType };
+  }
+
+  // Check outputs array
+  const outputs = Array.isArray(obj.outputs)
+    ? (obj.outputs as Array<Record<string, unknown>>)
+    : [];
+  for (const item of outputs) {
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "video") {
+      const data = typeof item.data === "string" ? item.data : undefined;
+      const uri = typeof item.uri === "string" ? item.uri : undefined;
+      const mimeType =
+        typeof item.mime_type === "string" ? item.mime_type : "video/mp4";
+      if (data || uri) return { base64: data, uri, mimeType };
+    }
+  }
+  return null;
+}
+
+export async function generateVideo(
+  options: GenerateVideoOptions
+): Promise<{ buffer: Buffer; mimeType: string; slot: AiModelSlot }> {
+  const prompt = options.prompt.trim();
+  if (!prompt) {
+    throw new Error("视频生成提示词不能为空");
+  }
+  const aspectRatio = options.aspectRatio || "16:9";
+  const slot = options.overrideSlot?.model
+    ? options.overrideSlot
+    : resolveTaskSlot("video");
+
+  if (!slot || !slot.model) {
+    throw new MissingAiConfigError(
+      "尚未配置支持生成视频的 AI 模型，请在「设置 → AI 模型」中配置（推荐 Gemini gemini-omni-1.2-flash 或 veo-*）。"
+    );
+  }
+
+  const { apiKey, baseUrl, protocol } = getProviderCredentials(slot.providerId);
+  if (protocol !== "gemini") {
+    throw new Error(
+      `当前所选服务商「${AI_PROVIDER_PRESETS[slot.providerId]?.label || slot.providerId}」暂未适配视频生成，请在「设置 → AI 模型」中选择 Google Gemini（如 gemini-omni-1.2-flash 或 veo-*）。`
+    );
+  }
+
+  const ai = createGeminiSdk(apiKey, baseUrl, {
+    apiVersion: "v1beta",
+    timeout: 300_000,
+  });
+
+  const isVeo = /^veo/i.test(slot.model) || /veo-/i.test(slot.model);
+
+  try {
+    if (isVeo) {
+      // Path B: Veo `generateVideos` + operation polling (every 10s, up to 6 min)
+      options.onProgress?.(10, `正在向 ${slot.model} 提交年度短片画面…`);
+      let operation = await ai.models.generateVideos({
+        model: slot.model,
+        prompt,
+        config: {
+          aspectRatio,
+          numberOfVideos: 1,
+        },
+      });
+
+      const deadline = Date.now() + 360_000;
+      let pollCount = 0;
+      while (!operation.done) {
+        if (Date.now() >= deadline) {
+          throw new Error("年度主题短片生成超时（已等待 6 分钟），请稍后再试。");
+        }
+        await new Promise((r) => setTimeout(r, 10_000));
+        pollCount += 1;
+        const pct = Math.min(88, 15 + pollCount * 5);
+        options.onProgress?.(pct, "正在渲染年度主题短片画面…");
+        operation = await ai.operations.getVideosOperation({ operation });
+      }
+
+      if (operation.error) {
+        const errMsg =
+          typeof operation.error === "object" && "message" in operation.error
+            ? String((operation.error as { message?: unknown }).message)
+            : JSON.stringify(operation.error);
+        throw new Error(`视频生成失败：${errMsg}`);
+      }
+
+      const generated = operation.response?.generatedVideos?.[0]?.video;
+      if (!generated) {
+        throw new Error(`模型「${slot.model}」未返回视频文件。`);
+      }
+
+      options.onProgress?.(92, "正在将年度短片保存至本地…");
+      if (generated.videoBytes) {
+        return {
+          buffer: Buffer.from(generated.videoBytes, "base64"),
+          mimeType: generated.mimeType || "video/mp4",
+          slot,
+        };
+      }
+      if (generated.uri) {
+        const dl = await downloadAuthenticatedVideo(generated.uri, apiKey);
+        return { ...dl, slot };
+      }
+
+      throw new Error("视频生成完成，但未获取到可下载的视频数据。");
+    }
+
+    // Path A (default): Gemini Interactions API (`gemini-omni-1.2-flash` etc.)
+    options.onProgress?.(12, `正在使用 ${slot.model} 构思年度主题短片…`);
+    let interaction = await ai.interactions.create(
+      {
+        model: slot.model,
+        input: prompt,
+      },
+      { timeout: 300_000 }
+    );
+
+    const deadline = Date.now() + 360_000;
+    let pollCount = 0;
+    while (interaction.status === "in_progress") {
+      if (Date.now() >= deadline) {
+        throw new Error("年度主题短片生成超时（已等待 6 分钟），请稍后再试。");
+      }
+      await new Promise((r) => setTimeout(r, 8_000));
+      pollCount += 1;
+      const pct = Math.min(88, 20 + pollCount * 6);
+      options.onProgress?.(pct, "正在生成电影感年度短片…");
+      interaction = await ai.interactions.get(interaction.id);
+    }
+
+    if (interaction.status === "failed" || interaction.status === "cancelled") {
+      throw new Error(`年度主题短片生成未完成（状态：${interaction.status}）。`);
+    }
+
+    const payload = extractVideoPayloadFromInteraction(interaction);
+    if (!payload) {
+      throw new Error(
+        `模型「${slot.model}」未返回视频内容。请确认模型名称正确且支持视频输出。`
+      );
+    }
+
+    options.onProgress?.(92, "正在将年度短片保存至本地…");
+    if (payload.base64) {
+      return {
+        buffer: Buffer.from(payload.base64, "base64"),
+        mimeType: payload.mimeType || "video/mp4",
+        slot,
+      };
+    }
+    if (payload.uri) {
+      const dl = await downloadAuthenticatedVideo(payload.uri, apiKey);
+      return { ...dl, slot };
+    }
+
+    throw new Error("视频接口未返回有效的视频数据。");
+  } catch (err) {
+    if (err instanceof MissingAiConfigError) throw err;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (
+      rawMsg.includes("年度主题短片") ||
+      rawMsg.includes("暂未适配视频生成") ||
+      rawMsg.includes("未返回视频")
+    ) {
+      throw err instanceof Error ? err : new Error(rawMsg);
+    }
+    if (/403|permission|billing|quota|paid/i.test(rawMsg)) {
+      throw new Error(
+        `视频生成失败：当前账号可能无权调用「${slot.model}」或未开通对应付费额度。（${rawMsg.slice(0, 160)}）`
+      );
+    }
+    if (/404|not found|unsupported/i.test(rawMsg)) {
+      throw new Error(
+        `视频模型「${slot.model}」暂不可用，请检查「设置 → AI 模型」中的模型名称（如 gemini-omni-1.2-flash 或 veo-*）。`
+      );
+    }
+    throw new Error(`年度主题短片生成失败：${rawMsg.slice(0, 220)}`);
+  }
 }

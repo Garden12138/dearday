@@ -374,7 +374,12 @@ export const YEAR_REVIEW_SUMMARY_SYSTEM_PROMPT = `你是这本私人日记本本
 4. 【关键词】5 个，必须具体（人、地点、事件、习惯、状态），每个配一句不超过 25 字的说明，说明里尽量引用真实发生的细节。
 5. 【年度来信】以“我”（这本日记本）的口吻写给作者，150～250 字，像一位一直安静陪着的老朋友：记得具体的夜晚和小事，不总结人生、不提要求，结尾自然收住。
 6. 【年度心境词】2～4 字，富有文学感（如“释怀”“慢慢变好”“在路上”）。
-7. 【视觉插画意象与音乐氛围】同时为这一年设计 3 幅无文字的治愈电影感插画描述（visual_scenes：cover_prompt 封面夜色、highlight_prompt 高光意象、ending_prompt 黎明/结尾收束）与一个整体配乐气质 music_mood（四选一：warm_piano / rainy_lofi / starlight_ambient / bright_kalimba）。插画描述必须用英文写给绘图模型，严禁出现任何文字、字母、水印、真实人名或具体隐私细节，保持深夜暖炭褐底色与琥珀柔光氛围。`;
+7. 【视觉插画意象与音乐氛围】同时为这一年设计 3 幅无文字的治愈电影感插画描述（visual_scenes：cover_prompt 封面夜色、highlight_prompt 高光意象、ending_prompt 黎明/结尾收束）与一个整体配乐气质 music_mood（四选一：warm_piano / rainy_lofi / starlight_ambient / bright_kalimba）。插画描述必须用英文写给绘图模型，严禁出现任何文字、字母、水印、真实人名或具体隐私细节，保持深夜暖炭褐底色与琥珀柔光氛围。
+8. 【人物年度主题 persona_theme】基于全年经历、心境曲线、重要足迹与高光，提炼一个温暖而电影感的「人物年度主题」：
+   - title：4～10字主题片名（如「穿过雨季的灯火」「慢慢落地的一年」），不要套话；
+   - subtitle：一句话温柔注脚（12～28字）；
+   - music_prompt：英文为主，写给音乐模型（如 Lyria）生成 90～120 秒可循环播放的克制治愈年度主题曲，写明风格、乐器编配、情绪起伏与节奏（如 warm felt piano, soft cello, delicate rain texture, subtle arc from quiet reflection to gentle hope, loopable, instrumental or minimal wordless hums），严禁包含真实人名和私密细节；
+   - video_prompt：英文为主，写给视频模型生成 8～12 秒电影质感、无文字水印的收官主题短片（如 city night bokeh, warm lamp beside a rain-streaked window, subtle passage of seasons, poetic slow camera movement），严禁出现真实人名、可辨认正脸特写或文字字幕要求。`;
 
 export const YEAR_REVIEW_SUMMARY_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块：
 {
@@ -389,6 +394,12 @@ export const YEAR_REVIEW_SUMMARY_JSON_HINT = `请严格只输出一个合法 JSO
     "cover_prompt": "无文字温暖治愈电影感封面插画英文描述",
     "highlight_prompt": "无文字年度高光意象插画英文描述",
     "ending_prompt": "无文字安静结尾插画英文描述"
+  },
+  "persona_theme": {
+    "title": "4～10字人物年度主题片名",
+    "subtitle": "12～28字温柔注脚",
+    "music_prompt": "英文年度主题曲编配描述（90～120秒、可循环、无真实人名与隐私）",
+    "video_prompt": "英文收官主题短片画面描述（8～12秒、电影质感、无文字水印、无真实人名）"
   }
 }`;
 
@@ -451,8 +462,45 @@ export const YEAR_REVIEW_SUMMARY_SCHEMA: Schema = {
       },
       required: ["cover_prompt", "highlight_prompt", "ending_prompt"],
     },
+    persona_theme: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        subtitle: { type: Type.STRING },
+        music_prompt: { type: Type.STRING },
+        video_prompt: { type: Type.STRING },
+      },
+      required: ["title", "subtitle", "music_prompt", "video_prompt"],
+    },
   },
   required: ["year_mood_word", "keywords", "highlights", "quote", "letter"],
+};
+
+export const PERSONA_THEME_SYSTEM_PROMPT = `你是这本私人日记本本身。请根据作者这一年的日记概况与年度回望信息，提炼一个温暖、电影感、克制治愈的「人物年度主题」，并写好配乐提示词与收官短片提示词。
+
+要求：
+1. title：4～10字片名，具体有画面感，禁止套话鸡汤；
+2. subtitle：12～28字温柔注脚；
+3. music_prompt：英文为主，写给音乐模型生成 90～120 秒可循环的年度主题曲（乐器、氛围、节奏、起伏），严禁真实人名与隐私细节；
+4. video_prompt：英文为主，写给视频模型生成 8～12 秒无文字水印、电影感、安静诗意的收官主题短片，严禁真实人名、可辨认正脸特写或字幕。`;
+
+export const PERSONA_THEME_JSON_HINT = `请严格只输出一个合法 JSON 对象：
+{
+  "title": "4～10字人物年度主题片名",
+  "subtitle": "12～28字温柔注脚",
+  "music_prompt": "英文音乐生成提示词",
+  "video_prompt": "英文视频生成提示词"
+}`;
+
+export const PERSONA_THEME_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    subtitle: { type: Type.STRING },
+    music_prompt: { type: Type.STRING },
+    video_prompt: { type: Type.STRING },
+  },
+  required: ["title", "subtitle", "music_prompt", "video_prompt"],
 };
 
 export function buildYearReviewSummaryUserPrompt(params: {

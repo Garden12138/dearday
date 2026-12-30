@@ -59,6 +59,18 @@ const TASK_ROWS: Array<{
     hint: "根据年度日记意象生成封面与章节插画，未配置时自动使用程序化光影背景",
     defaultTag: "自动匹配",
   },
+  {
+    key: "music",
+    label: "年度主题音乐",
+    hint: "根据全年日记生成年度回望专属主题曲（如 Gemini lyria-4 / lyria-3.5）",
+    defaultTag: "自动匹配",
+  },
+  {
+    key: "video",
+    label: "年度主题短片",
+    hint: "在年度回望最后一页生成人物年度主题视频（如 Gemini gemini-omni-1.2-flash）",
+    defaultTag: "自动匹配",
+  },
 ];
 
 export function AiModelSettingsPanel({ onToast }: AiModelSettingsPanelProps) {
@@ -265,7 +277,9 @@ export function AiModelSettingsPanel({ onToast }: AiModelSettingsPanelProps) {
         nextTasks.voice?.model ||
         nextTasks.fast?.model ||
         nextTasks.embedding?.model ||
-        nextTasks.image?.model
+        nextTasks.image?.model ||
+        nextTasks.music?.model ||
+        nextTasks.video?.model
     );
     const next = await window.dearday.ai.saveRouting({
       useCustomPerTask: hasAnyCustom,
@@ -285,6 +299,8 @@ export function AiModelSettingsPanel({ onToast }: AiModelSettingsPanelProps) {
         fast: null,
         embedding: null,
         image: null,
+        music: null,
+        video: null,
       },
     });
     setAiState(next);
@@ -311,6 +327,8 @@ export function AiModelSettingsPanel({ onToast }: AiModelSettingsPanelProps) {
     if (taskKey === "fast") return p.recommendedFastModels;
     if (taskKey === "embedding") return p.recommendedEmbeddingModels;
     if (taskKey === "image") return p.recommendedImageModels;
+    if (taskKey === "music") return p.recommendedMusicModels;
+    if (taskKey === "video") return p.recommendedVideoModels;
     return p.recommendedWritingModels;
   };
 
