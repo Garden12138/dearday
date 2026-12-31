@@ -34,6 +34,10 @@ import {
 import { exportYearReviewVideo } from "../utils/yearReviewVideoExporter";
 import { YearReviewAmbientBackdrop } from "../components/year-review/YearReviewAmbientBackdrop";
 import { buildReviewSlides } from "../components/year-review/YearReviewCards";
+import {
+  YearReviewCreateWizardModal,
+  type WizardMode,
+} from "../components/year-review/YearReviewCreateWizardModal";
 
 function getSlideDurationMs(slideId: string): number {
   if (slideId === "letter") return 7500;
@@ -93,6 +97,9 @@ export function YearReviewPlayer({ year }: { year: number }) {
 
   // Export video modal
   const [videoOpen, setVideoOpen] = useState(false);
+  const [scriptWizardMode, setScriptWizardMode] = useState<WizardMode | null>(
+    null
+  );
   const [videoPrivacyMode, setVideoPrivacyMode] = useState(true);
   const [videoIncludeAudio, setVideoIncludeAudio] = useState(true);
   const [videoExporting, setVideoExporting] = useState(false);
@@ -257,32 +264,14 @@ export function YearReviewPlayer({ year }: { year: number }) {
     }
   };
 
-  const handleGenerateThemeMusic = async () => {
+  const handleGenerateThemeMusic = () => {
     if (!review) return;
     if (!hasMusicModel) {
       navigate({ view: "settings", tab: "ai" });
       return;
     }
-    setGeneratingMusic(true);
-    setMusicError(null);
-    setVisualNotice("正在谱写你的年度主题曲（约 30～90 秒）…");
-    try {
-      const updated = await window.dearday.yearReview.generateThemeMusic(
-        review.year
-      );
-      setReview(updated);
-      setAudioSource(
-        updated.ai?.soundtrack?.customAudioRelPath ? "custom" : "ai_theme"
-      );
-      setVisualNotice("年度主题曲已生成");
-      setTimeout(() => setVisualNotice(null), 3200);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "年度主题曲生成失败";
-      setMusicError(msg);
-      setVisualNotice(null);
-    } finally {
-      setGeneratingMusic(false);
-    }
+    setMusicMenuOpen(false);
+    setScriptWizardMode("music");
   };
 
   const handleSaveThemeMusicCopy = async () => {
@@ -294,30 +283,13 @@ export function YearReviewPlayer({ year }: { year: number }) {
     }
   };
 
-  const handleGenerateThemeVideo = async () => {
+  const handleGenerateThemeVideo = () => {
     if (!review) return;
     if (!hasVideoModel) {
       navigate({ view: "settings", tab: "ai" });
       return;
     }
-    setGeneratingVideo(true);
-    setVideoGenProgress(5);
-    setVideoGenMessage("正在构思年度主题短片画面…");
-    setVideoGenError(null);
-    try {
-      const updated = await window.dearday.yearReview.generateThemeVideo(
-        review.year
-      );
-      setReview(updated);
-      setVisualNotice("年度主题短片已准备就绪");
-      setTimeout(() => setVisualNotice(null), 3200);
-    } catch (e) {
-      setVideoGenError(
-        e instanceof Error ? e.message : "年度主题短片生成失败"
-      );
-    } finally {
-      setGeneratingVideo(false);
-    }
+    setScriptWizardMode("video");
   };
 
   const handleSaveThemeVideoCopy = async () => {
@@ -361,27 +333,13 @@ export function YearReviewPlayer({ year }: { year: number }) {
     }
   };
 
-  const handleRegenerateVisuals = async () => {
+  const handleRegenerateVisuals = () => {
     if (!review) return;
     if (!hasImageModel) {
       navigate({ view: "settings", tab: "ai" });
       return;
     }
-    setRefreshingVisuals(true);
-    setVisualNotice("正在为这一年绘制专属插画…");
-    try {
-      const updated = await window.dearday.yearReview.regenerateVisuals(
-        review.year
-      );
-      setReview(updated);
-      setVisualNotice("专属插画已更新");
-      setTimeout(() => setVisualNotice(null), 3200);
-    } catch (e) {
-      setVisualNotice(e instanceof Error ? e.message : "插画生成未能完成");
-      setTimeout(() => setVisualNotice(null), 4000);
-    } finally {
-      setRefreshingVisuals(false);
-    }
+    setScriptWizardMode("visuals");
   };
 
   const handleSaveLetter = async () => {
@@ -633,8 +591,23 @@ export function YearReviewPlayer({ year }: { year: number }) {
     return null;
   })();
 
+  const backdropOverrideStyle = currentSlideImageUrl
+    ? ({
+        "--text-primary": "#EAE2D6",
+        "--text-secondary": "#C4B8AA",
+        "--text-muted": "#9A8F82",
+        "--bg-paper": "rgba(30, 26, 23, 0.84)",
+        "--bg-surface": "rgba(44, 38, 34, 0.84)",
+        "--border-subtle": "rgba(234, 226, 214, 0.16)",
+        "--border-hairline": "rgba(234, 226, 214, 0.12)",
+      } as React.CSSProperties)
+    : undefined;
+
   return (
-    <div className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+    <div
+      className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-[var(--bg-canvas)]"
+      style={backdropOverrideStyle}
+    >
       {/* Dynamic Ambient Canvas + AI Illustration Ken Burns Backdrop */}
       <YearReviewAmbientBackdrop
         accentHex={activeSlide.accentColor}
@@ -1237,6 +1210,31 @@ export function YearReviewPlayer({ year }: { year: number }) {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Single-asset Creative Plan Review Modal (Music / Video / Visuals) */}
+      <YearReviewCreateWizardModal
+        open={Boolean(scriptWizardMode && review)}
+        year={review?.year ?? year}
+        mode={scriptWizardMode || "music"}
+        initialReview={review}
+        onClose={() => setScriptWizardMode(null)}
+        onCompleted={(updated) => {
+          setReview(updated);
+          if (scriptWizardMode === "music" && updated.ai?.themeMusic?.relPath) {
+            setAudioSource(
+              updated.ai?.soundtrack?.customAudioRelPath ? "custom" : "ai_theme"
+            );
+          }
+          setVisualNotice(
+            scriptWizardMode === "music"
+              ? "年度主题曲已更新"
+              : scriptWizardMode === "video"
+                ? "年度主题短片已更新"
+                : "专属插画已更新"
+          );
+          setTimeout(() => setVisualNotice(null), 3200);
+        }}
+      />
     </div>
   );
 }

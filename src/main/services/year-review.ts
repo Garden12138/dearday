@@ -16,6 +16,12 @@ import {
   PERSONA_THEME_JSON_HINT,
   PERSONA_THEME_SCHEMA,
   PERSONA_THEME_SYSTEM_PROMPT,
+  REVISE_MUSIC_DRAFT_SCHEMA,
+  REVISE_MUSIC_DRAFT_SYSTEM_PROMPT,
+  REVISE_VIDEO_DRAFT_SCHEMA,
+  REVISE_VIDEO_DRAFT_SYSTEM_PROMPT,
+  REVISE_VISUALS_DRAFT_SCHEMA,
+  REVISE_VISUALS_DRAFT_SYSTEM_PROMPT,
   YEAR_REVIEW_MONTH_JSON_HINT,
   YEAR_REVIEW_MONTH_SCHEMA,
   YEAR_REVIEW_MONTH_SYSTEM_PROMPT,
@@ -31,6 +37,7 @@ import type {
   WeatherInfo,
   YearReviewAiData,
   YearReviewArchiveItem,
+  YearReviewCreativeDraftPatch,
   YearReviewDTO,
   YearReviewHeatmapDay,
   YearReviewLowPeriodStats,
@@ -38,6 +45,7 @@ import type {
   YearReviewMonthlyMood,
   YearReviewPersonaTheme,
   YearReviewProgressEvent,
+  YearReviewReviseTarget,
   YearReviewSoundtrack,
   YearReviewSoundtrackThemeId,
   YearReviewStats,
@@ -644,8 +652,18 @@ function buildFallbackPersonaTheme(
   return {
     title,
     subtitle,
-    musicPrompt: `A serene, cinematic, loopable 90-120 second instrumental theme song capturing a year of ${moodArc}. Subtle emotional arc moving from quiet late-night reflection toward gentle dawn warmth, ${rainHint}, restrained and deeply comforting, slow tempo around 66 BPM, organic acoustic studio sound, no jarring drums, no lyrics about names or private details.`,
-    videoPrompt: `An atmospheric 10-second cinematic closing film shot, poetic slow camera push toward a warm amber lamp beside a quiet window overlooking soft misty city lights at night shifting into faint golden dawn glow. Subtle floating dust motes, gentle rain reflections or swaying sheer curtains, nostalgic film grain, warm charcoal #151311 and amber #D4A373 color grade, serene healing mood, absolutely no text, no subtitles, no watermark, no recognizable human faces.`,
+    musicNotesCn: `以${
+      stats.dominantCategory === "joy"
+        ? "清透木吉他泛音与轻盈卡林巴"
+        : stats.dominantCategory === "melancholy" ||
+            stats.dominantCategory === "tired"
+          ? "贴近耳边的毛毡钢琴与低沉温暖大提琴"
+          : "温暖毛毡钢琴与舒展弦乐长音"
+    }为主线，节奏放缓在约 66 BPM，从安静夜色逐渐过渡到带着余温的微光。`,
+    musicPrompt: `A serene, cinematic, loopable 90-120 second instrumental theme song capturing a year of ${moodArc}. Subtle emotional arc moving from quiet late-night reflection toward gentle dawn warmth, ${rainHint}, restrained and deeply comforting, slow tempo around 66 BPM, organic acoustic studio sound, subtle vinyl warmth, no jarring drums, no lyrics about names or private details.`,
+    videoStoryboardCn:
+      "镜头一：暖黄台灯照亮傍晚书桌与翻开的笔记本，光影轻轻落进页面；镜头二：窗外金色黄昏余晖映着桌边热饮冒出的微弱白汽，镜头缓缓推近；镜头三：画面柔和停留在安静暖光里，像为这一年轻轻合上书页。",
+    videoPrompt: `An 8-12 second cinematic closing short film in 3 natural connected shots: first, a warm amber tungsten desk lamp illuminating an open linen notebook on a wooden desk at dusk; second, golden-hour sunlight softly crossing a quiet windowsill beside a ceramic cup with gentle rising steam; third, a calm lingering wide shot fading softly into warm amber twilight. 35mm film Kodak Portra aesthetic, warm golden-hour & amber tungsten light, soft shallow depth of field, natural subtle camera movement, gentle ambient sound. strictly no text, no subtitles, no logos, no watermarks, no recognizable front-facing human faces (use silhouettes, hands, over-the-shoulder or distant warm framing instead).`,
   };
 }
 
@@ -693,7 +711,9 @@ async function ensurePersonaThemeForYear(
     const { data } = await generateStructuredJson<{
       title?: string;
       subtitle?: string;
+      music_notes_cn?: string;
       music_prompt?: string;
+      video_storyboard_cn?: string;
       video_prompt?: string;
     }>({
       task: "writing",
@@ -711,9 +731,16 @@ async function ensurePersonaThemeForYear(
       temperature: 0.5,
     });
     return {
-      title: String(data.title || fallback.title).trim().slice(0, 16),
-      subtitle: String(data.subtitle || fallback.subtitle).trim().slice(0, 42),
+      title: String(data.title || fallback.title).trim().slice(0, 20),
+      subtitle: String(data.subtitle || fallback.subtitle).trim().slice(0, 80),
+      musicNotesCn:
+        String(data.music_notes_cn || fallback.musicNotesCn || "").trim() ||
+        undefined,
       musicPrompt: String(data.music_prompt || fallback.musicPrompt).trim(),
+      videoStoryboardCn:
+        String(
+          data.video_storyboard_cn || fallback.videoStoryboardCn || ""
+        ).trim() || undefined,
       videoPrompt: String(data.video_prompt || fallback.videoPrompt).trim(),
     };
   } catch {
@@ -985,7 +1012,11 @@ export function deleteYearReview(year: number): boolean {
 
 export async function generateYearReview(
   year: number,
-  options?: { useAi?: boolean; forceRegenerateMonths?: boolean }
+  options?: {
+    useAi?: boolean;
+    forceRegenerateMonths?: boolean;
+    skipVisuals?: boolean;
+  }
 ): Promise<YearReviewDTO> {
   const currentYear = new Date().getFullYear();
   const isPastYear = year < currentYear;
@@ -1106,7 +1137,9 @@ export async function generateYearReview(
       persona_theme?: {
         title?: string;
         subtitle?: string;
+        music_notes_cn?: string;
         music_prompt?: string;
+        video_storyboard_cn?: string;
         video_prompt?: string;
       };
     }>({
@@ -1227,14 +1260,34 @@ export async function generateYearReview(
       existingRow?.ai?.soundtrack?.customAudioRelPath ?? null
     );
 
-    const visuals = await generateVisualAssetsForYear({
-      year,
-      stats,
-      prompts: scenePrompts,
-      existingVisuals: existingRow?.ai?.visuals,
-      progressBase: 78,
-      progressSpan: 14,
-    });
+    const existingVisuals = existingRow?.ai?.visuals;
+    const visuals: YearReviewVisuals = options?.skipVisuals
+      ? {
+          paletteMood: existingVisuals?.paletteMood || stats.dominantCategory || "warm",
+          cover: existingVisuals?.cover || {
+            relPath: null,
+            prompt: scenePrompts.cover,
+            source: "procedural",
+          },
+          highlight: existingVisuals?.highlight || {
+            relPath: null,
+            prompt: scenePrompts.highlight,
+            source: "procedural",
+          },
+          ending: existingVisuals?.ending || {
+            relPath: null,
+            prompt: scenePrompts.ending,
+            source: "procedural",
+          },
+        }
+      : await generateVisualAssetsForYear({
+          year,
+          stats,
+          prompts: scenePrompts,
+          existingVisuals,
+          progressBase: 78,
+          progressSpan: 14,
+        });
 
     const fallbackPersona = buildFallbackPersonaTheme(year, stats, {
       yearMoodWord: baseYearMoodWord,
@@ -1243,15 +1296,27 @@ export async function generateYearReview(
     const personaTheme: YearReviewPersonaTheme = {
       title: String(rawSummary.persona_theme?.title || fallbackPersona.title)
         .trim()
-        .slice(0, 16),
+        .slice(0, 20),
       subtitle: String(
         rawSummary.persona_theme?.subtitle || fallbackPersona.subtitle
       )
         .trim()
-        .slice(0, 42),
+        .slice(0, 80),
+      musicNotesCn:
+        String(
+          rawSummary.persona_theme?.music_notes_cn ||
+            fallbackPersona.musicNotesCn ||
+            ""
+        ).trim() || undefined,
       musicPrompt:
         rawSummary.persona_theme?.music_prompt?.trim() ||
         fallbackPersona.musicPrompt,
+      videoStoryboardCn:
+        String(
+          rawSummary.persona_theme?.video_storyboard_cn ||
+            fallbackPersona.videoStoryboardCn ||
+            ""
+        ).trim() || undefined,
       videoPrompt:
         rawSummary.persona_theme?.video_prompt?.trim() ||
         fallbackPersona.videoPrompt,
@@ -1277,14 +1342,34 @@ export async function generateYearReview(
     // Even without text AI configured, build deterministic soundtrack + optional visuals if image model is configured
     const existingSoundtrack = existingRow?.ai?.soundtrack;
     const fallbackPrompts = buildFallbackScenePrompts(year, stats, existingRow?.ai);
-    const visuals = await generateVisualAssetsForYear({
-      year,
-      stats,
-      prompts: fallbackPrompts,
-      existingVisuals: existingRow?.ai?.visuals,
-      progressBase: 70,
-      progressSpan: 22,
-    });
+    const existingVisuals = existingRow?.ai?.visuals;
+    const visuals: YearReviewVisuals = options?.skipVisuals
+      ? {
+          paletteMood: existingVisuals?.paletteMood || stats.dominantCategory || "warm",
+          cover: existingVisuals?.cover || {
+            relPath: null,
+            prompt: fallbackPrompts.cover,
+            source: "procedural",
+          },
+          highlight: existingVisuals?.highlight || {
+            relPath: null,
+            prompt: fallbackPrompts.highlight,
+            source: "procedural",
+          },
+          ending: existingVisuals?.ending || {
+            relPath: null,
+            prompt: fallbackPrompts.ending,
+            source: "procedural",
+          },
+        }
+      : await generateVisualAssetsForYear({
+          year,
+          stats,
+          prompts: fallbackPrompts,
+          existingVisuals,
+          progressBase: 70,
+          progressSpan: 22,
+        });
     const hasAiVisual =
       visuals.cover?.source === "ai_generated" ||
       visuals.highlight?.source === "ai_generated" ||
@@ -1348,10 +1433,217 @@ export async function generateYearReview(
 }
 
 /**
+ * Saves user-edited creative plan fields (title, subtitle, music/video/visual prompts)
+ * without invoking any AI model.
+ */
+export function saveYearReviewCreativeDraft(
+  year: number,
+  patch: YearReviewCreativeDraftPatch
+): YearReviewDTO {
+  const existing = getYearReview(year);
+  if (!existing) {
+    throw new Error(`尚未生成 ${year} 年的年度回望`);
+  }
+
+  const fallbackPersona = buildFallbackPersonaTheme(year, existing.stats, existing.ai);
+  const curPersona = existing.ai?.personaTheme || fallbackPersona;
+  const nextPersona: YearReviewPersonaTheme = {
+    title:
+      patch.title !== undefined
+        ? patch.title.trim().slice(0, 20) || curPersona.title
+        : curPersona.title,
+    subtitle:
+      patch.subtitle !== undefined
+        ? patch.subtitle.trim().slice(0, 80) || curPersona.subtitle
+        : curPersona.subtitle,
+    musicNotesCn:
+      patch.musicNotesCn !== undefined
+        ? patch.musicNotesCn.trim() || undefined
+        : curPersona.musicNotesCn,
+    musicPrompt:
+      patch.musicPrompt !== undefined
+        ? patch.musicPrompt.trim() || curPersona.musicPrompt
+        : curPersona.musicPrompt,
+    videoStoryboardCn:
+      patch.videoStoryboardCn !== undefined
+        ? patch.videoStoryboardCn.trim() || undefined
+        : curPersona.videoStoryboardCn,
+    videoPrompt:
+      patch.videoPrompt !== undefined
+        ? patch.videoPrompt.trim() || curPersona.videoPrompt
+        : curPersona.videoPrompt,
+  };
+
+  const fallbackPrompts = buildFallbackScenePrompts(year, existing.stats, existing.ai);
+  const curVisuals: YearReviewVisuals = existing.ai?.visuals || {
+    paletteMood: existing.stats.dominantCategory || "warm",
+  };
+  const nextVisuals: YearReviewVisuals = {
+    ...curVisuals,
+    cover: {
+      relPath: curVisuals.cover?.relPath ?? null,
+      source: curVisuals.cover?.source || "procedural",
+      modelLabel: curVisuals.cover?.modelLabel,
+      prompt:
+        patch.coverPrompt !== undefined
+          ? patch.coverPrompt.trim() || fallbackPrompts.cover
+          : curVisuals.cover?.prompt || fallbackPrompts.cover,
+    },
+    highlight: {
+      relPath: curVisuals.highlight?.relPath ?? null,
+      source: curVisuals.highlight?.source || "procedural",
+      modelLabel: curVisuals.highlight?.modelLabel,
+      prompt:
+        patch.highlightPrompt !== undefined
+          ? patch.highlightPrompt.trim() || fallbackPrompts.highlight
+          : curVisuals.highlight?.prompt || fallbackPrompts.highlight,
+    },
+    ending: {
+      relPath: curVisuals.ending?.relPath ?? null,
+      source: curVisuals.ending?.source || "procedural",
+      modelLabel: curVisuals.ending?.modelLabel,
+      prompt:
+        patch.endingPrompt !== undefined
+          ? patch.endingPrompt.trim() || fallbackPrompts.ending
+          : curVisuals.ending?.prompt || fallbackPrompts.ending,
+    },
+  };
+
+  const nextAi: YearReviewAiData = {
+    monthlyDigests: existing.ai?.monthlyDigests || {},
+    yearMoodWord: existing.ai?.yearMoodWord || "",
+    keywords: existing.ai?.keywords || [],
+    highlights: existing.ai?.highlights || [],
+    quote: existing.ai?.quote || null,
+    lowPeriod: existing.ai?.lowPeriod || null,
+    letter: existing.ai?.letter || "",
+    soundtrack:
+      existing.ai?.soundtrack ||
+      buildSoundtrackConfig(year, existing.stats, null, null),
+    visuals: nextVisuals,
+    personaTheme: nextPersona,
+    themeMusic: existing.ai?.themeMusic ?? null,
+    themeVideo: existing.ai?.themeVideo ?? null,
+  };
+
+  const db = getDb();
+  db.update(yearReviews)
+    .set({
+      aiJson: JSON.stringify(nextAi),
+      updatedAt: Date.now(),
+    })
+    .where(eq(yearReviews.year, year))
+    .run();
+
+  return getYearReview(year)!;
+}
+
+/**
+ * Rewrites ONLY the composer notes + music prompt, director storyboard + video prompt,
+ * or 3 art-direction prompts using the economical `writing` slot. Never invokes media models.
+ */
+export async function reviseYearReviewCreativeDraft(
+  year: number,
+  payload: { target: YearReviewReviseTarget; userFeedback?: string }
+): Promise<YearReviewDTO> {
+  const existing = getYearReview(year);
+  if (!existing) {
+    throw new Error(`尚未生成 ${year} 年的年度回望`);
+  }
+  const writingSlot = resolveTaskSlot("writing");
+  if (!writingSlot || !isProviderConfigured(writingSlot.providerId)) {
+    throw new Error("尚未配置文字写作模型，请前往「设置 → AI 模型」配置。");
+  }
+
+  const persona = existing.ai?.personaTheme || buildFallbackPersonaTheme(year, existing.stats, existing.ai);
+  const digestSummary = Object.values(existing.ai?.monthlyDigests || {})
+    .map((d) => `${d.month}月「${d.monthTitle}」：${d.summary}`)
+    .join("\n");
+  const keywordsStr = (existing.ai?.keywords || [])
+    .map((k) => `${k.word}（${k.note}）`)
+    .join("、");
+  const highlightsStr = (existing.ai?.highlights || [])
+    .map((h) => `「${h.title}」：${h.quote}`)
+    .join("\n");
+
+  const contextBlock = `【${year} 年真实日记概况】
+- 人物年度主题：${persona.title} — ${persona.subtitle}
+- 年度心境词：${existing.ai?.yearMoodWord || "暂无"}
+- 落笔夜晚：${existing.stats.nights} 个；雨夜：${existing.stats.rainyNights} 个；主心境：${existing.stats.dominantCategory || "warm"}
+- 关键词：${keywordsStr || "暂无"}
+- 高光时刻：\n${highlightsStr || "暂无"}
+- 月度摘要：\n${digestSummary || "暂无"}
+- 用户补充修改意见：${payload.userFeedback?.trim() || "请更贴合今年的真实生活细节与氛围，重新打磨一版。"}`;
+
+  if (payload.target === "music") {
+    const { data } = await generateStructuredJson<{
+      music_notes_cn?: string;
+      music_prompt?: string;
+    }>({
+      task: "writing",
+      overrideSlot: writingSlot,
+      systemInstruction: REVISE_MUSIC_DRAFT_SYSTEM_PROMPT,
+      userPrompt: `${contextBlock}\n\n【当前编曲方案】\n中文手记：${persona.musicNotesCn || "无"}\n英文提示词：${persona.musicPrompt}`,
+      geminiSchema: REVISE_MUSIC_DRAFT_SCHEMA,
+      jsonFormatHint: `请只输出 JSON：{ "music_notes_cn": "60~120字中文编曲手记", "music_prompt": "英文音乐提示词" }`,
+      temperature: 0.65,
+    });
+    return saveYearReviewCreativeDraft(year, {
+      musicNotesCn: String(data.music_notes_cn || persona.musicNotesCn || "").trim(),
+      musicPrompt: String(data.music_prompt || persona.musicPrompt).trim(),
+    });
+  }
+
+  if (payload.target === "video") {
+    const { data } = await generateStructuredJson<{
+      video_storyboard_cn?: string;
+      video_prompt?: string;
+    }>({
+      task: "writing",
+      overrideSlot: writingSlot,
+      systemInstruction: REVISE_VIDEO_DRAFT_SYSTEM_PROMPT,
+      userPrompt: `${contextBlock}\n\n【当前分镜方案】\n中文分镜：${persona.videoStoryboardCn || "无"}\n英文提示词：${persona.videoPrompt}`,
+      geminiSchema: REVISE_VIDEO_DRAFT_SCHEMA,
+      jsonFormatHint: `请只输出 JSON：{ "video_storyboard_cn": "60~140字中文分镜脚本", "video_prompt": "英文拍摄提示词" }`,
+      temperature: 0.65,
+    });
+    return saveYearReviewCreativeDraft(year, {
+      videoStoryboardCn: String(
+        data.video_storyboard_cn || persona.videoStoryboardCn || ""
+      ).trim(),
+      videoPrompt: String(data.video_prompt || persona.videoPrompt).trim(),
+    });
+  }
+
+  const curFallback = buildFallbackScenePrompts(year, existing.stats, existing.ai);
+  const { data } = await generateStructuredJson<{
+    cover_prompt?: string;
+    highlight_prompt?: string;
+    ending_prompt?: string;
+  }>({
+    task: "writing",
+    overrideSlot: writingSlot,
+    systemInstruction: REVISE_VISUALS_DRAFT_SYSTEM_PROMPT,
+    userPrompt: `${contextBlock}\n\n【当前插画描述】\n封面：${existing.ai?.visuals?.cover?.prompt || curFallback.cover}\n高光：${existing.ai?.visuals?.highlight?.prompt || curFallback.highlight}\n结尾：${existing.ai?.visuals?.ending?.prompt || curFallback.ending}`,
+    geminiSchema: REVISE_VISUALS_DRAFT_SCHEMA,
+    jsonFormatHint: `请只输出 JSON：{ "cover_prompt": "...", "highlight_prompt": "...", "ending_prompt": "..." }`,
+    temperature: 0.6,
+  });
+  return saveYearReviewCreativeDraft(year, {
+    coverPrompt: String(data.cover_prompt || curFallback.cover).trim(),
+    highlightPrompt: String(data.highlight_prompt || curFallback.highlight).trim(),
+    endingPrompt: String(data.ending_prompt || curFallback.ending).trim(),
+  });
+}
+
+/**
  * Generates or refreshes ONLY the 3 atmospheric illustrations for an existing year review
  * (allows upgrading older v1 reviews like 2024 without regenerating text or summaries).
  */
-export async function regenerateYearReviewVisuals(year: number): Promise<YearReviewDTO> {
+export async function regenerateYearReviewVisuals(
+  year: number,
+  options?: { prompts?: { cover?: string; highlight?: string; ending?: string } }
+): Promise<YearReviewDTO> {
   const existing = getYearReview(year);
   if (!existing) {
     throw new Error(`尚未生成 ${year} 年的年度回望`);
@@ -1363,9 +1655,18 @@ export async function regenerateYearReviewVisuals(year: number): Promise<YearRev
 
   const fallbackPrompts = buildFallbackScenePrompts(year, existing.stats, existing.ai);
   const prompts = {
-    cover: existing.ai?.visuals?.cover?.prompt || fallbackPrompts.cover,
-    highlight: existing.ai?.visuals?.highlight?.prompt || fallbackPrompts.highlight,
-    ending: existing.ai?.visuals?.ending?.prompt || fallbackPrompts.ending,
+    cover:
+      options?.prompts?.cover?.trim() ||
+      existing.ai?.visuals?.cover?.prompt ||
+      fallbackPrompts.cover,
+    highlight:
+      options?.prompts?.highlight?.trim() ||
+      existing.ai?.visuals?.highlight?.prompt ||
+      fallbackPrompts.highlight,
+    ending:
+      options?.prompts?.ending?.trim() ||
+      existing.ai?.visuals?.ending?.prompt ||
+      fallbackPrompts.ending,
   };
 
   const visuals = await generateVisualAssetsForYear({
@@ -1411,7 +1712,8 @@ export async function regenerateYearReviewVisuals(year: number): Promise<YearRev
  * If the review lacks `personaTheme` (e.g. legacy v1/v2 reviews), backfills it once via `writing`.
  */
 export async function generateYearReviewThemeMusic(
-  year: number
+  year: number,
+  options?: { customPrompt?: string }
 ): Promise<YearReviewDTO> {
   const existing = getYearReview(year);
   if (!existing) {
@@ -1426,10 +1728,15 @@ export async function generateYearReviewThemeMusic(
 
   emitProgress(year, "music", 15, "正在提炼年度主题音乐意境…");
   const personaTheme = await ensurePersonaThemeForYear(existing);
+  const effectivePrompt = options?.customPrompt?.trim() || personaTheme.musicPrompt;
+  const savedPersona: YearReviewPersonaTheme = {
+    ...personaTheme,
+    musicPrompt: effectivePrompt,
+  };
 
   emitProgress(year, "music", 40, `正在使用 ${musicSlot.model} 谱写年度主题曲…`);
   const generated = await generateMusic({
-    prompt: personaTheme.musicPrompt,
+    prompt: effectivePrompt,
     overrideSlot: musicSlot,
   });
 
@@ -1452,7 +1759,7 @@ export async function generateYearReviewThemeMusic(
   const themeMusic: YearReviewThemeMusic = {
     relPath: `year-reviews/${year}/${fileName}`,
     mimeType: generated.mimeType,
-    prompt: personaTheme.musicPrompt,
+    prompt: effectivePrompt,
     modelLabel: formatSlotLabel(generated.slot),
     notes: generated.lyricsOrNotes,
     generatedAt: Date.now(),
@@ -1472,7 +1779,7 @@ export async function generateYearReviewThemeMusic(
     soundtrack:
       existing.ai?.soundtrack ||
       buildSoundtrackConfig(year, existing.stats, null, null),
-    personaTheme,
+    personaTheme: savedPersona,
     themeMusic,
     themeVideo: existing.ai?.themeVideo ?? null,
   };
@@ -1495,7 +1802,8 @@ export async function generateYearReviewThemeMusic(
  * If the review lacks `personaTheme`, backfills it once via `writing`.
  */
 export async function generateYearReviewThemeVideo(
-  year: number
+  year: number,
+  options?: { customPrompt?: string }
 ): Promise<YearReviewDTO> {
   const existing = getYearReview(year);
   if (!existing) {
@@ -1510,9 +1818,14 @@ export async function generateYearReviewThemeVideo(
 
   emitProgress(year, "video", 8, "正在构思年度主题短片画面…");
   const personaTheme = await ensurePersonaThemeForYear(existing);
+  const effectivePrompt = options?.customPrompt?.trim() || personaTheme.videoPrompt;
+  const savedPersona: YearReviewPersonaTheme = {
+    ...personaTheme,
+    videoPrompt: effectivePrompt,
+  };
 
   const generated = await generateVideo({
-    prompt: personaTheme.videoPrompt,
+    prompt: effectivePrompt,
     aspectRatio: "16:9",
     overrideSlot: videoSlot,
     onProgress: (pct, msg) => emitProgress(year, "video", pct, msg),
@@ -1537,7 +1850,7 @@ export async function generateYearReviewThemeVideo(
   const themeVideo: YearReviewThemeVideo = {
     relPath: `year-reviews/${year}/${fileName}`,
     mimeType: generated.mimeType,
-    prompt: personaTheme.videoPrompt,
+    prompt: effectivePrompt,
     modelLabel: formatSlotLabel(generated.slot),
     generatedAt: Date.now(),
   };
@@ -1556,7 +1869,7 @@ export async function generateYearReviewThemeVideo(
     soundtrack:
       existing.ai?.soundtrack ||
       buildSoundtrackConfig(year, existing.stats, null, null),
-    personaTheme,
+    personaTheme: savedPersona,
     themeMusic: existing.ai?.themeMusic ?? null,
     themeVideo,
   };

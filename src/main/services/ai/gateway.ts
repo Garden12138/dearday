@@ -9,6 +9,10 @@ import type {
   VoiceDiaryResult,
 } from "@shared/types";
 import {
+  formatFriendlyNetworkError,
+  isNetworkOrTimeoutError,
+} from "../network";
+import {
   formatEmbeddingModelKey,
   getAiProvidersState,
   getProviderApiKey,
@@ -394,8 +398,8 @@ export async function listProviderModels(
     saveProviderCachedModels(providerId, sorted);
     return sorted;
   } catch (err) {
-    if (err instanceof Error && err.name === "TimeoutError") {
-      throw new Error("连接超时，请检查网络连接或接口地址是否正确。");
+    if (isNetworkOrTimeoutError(err)) {
+      throw new Error(formatFriendlyNetworkError("连接服务商失败"));
     }
     throw err;
   }
@@ -545,44 +549,51 @@ export async function generateText(
   const slot = resolveRequiredSlot(options.task, options.overrideSlot);
   const { apiKey, baseUrl, protocol } = getProviderCredentials(slot.providerId);
 
-  if (protocol === "gemini") {
-    const ai = createGeminiSdk(apiKey, baseUrl);
-    const res = await ai.models.generateContent({
-      model: slot.model,
-      contents: options.userPrompt,
-      config: {
-        systemInstruction: options.systemInstruction,
-        temperature: options.temperature,
-      },
-    });
-    return { text: stripThinkTags(res.text || ""), slot };
-  }
+  try {
+    if (protocol === "gemini") {
+      const ai = createGeminiSdk(apiKey, baseUrl);
+      const res = await ai.models.generateContent({
+        model: slot.model,
+        contents: options.userPrompt,
+        config: {
+          systemInstruction: options.systemInstruction,
+          temperature: options.temperature,
+        },
+      });
+      return { text: stripThinkTags(res.text || ""), slot };
+    }
 
-  if (protocol === "anthropic") {
-    const text = await callAnthropicMessages({
+    if (protocol === "anthropic") {
+      const text = await callAnthropicMessages({
+        providerId: slot.providerId,
+        model: slot.model,
+        apiKey,
+        baseUrl,
+        systemInstruction: options.systemInstruction,
+        userPrompt: options.userPrompt,
+        temperature: options.temperature,
+      });
+      return { text, slot };
+    }
+
+    const text = await callOpenAiCompatibleChat({
       providerId: slot.providerId,
       model: slot.model,
       apiKey,
       baseUrl,
-      systemInstruction: options.systemInstruction,
-      userPrompt: options.userPrompt,
+      messages: [
+        { role: "system", content: options.systemInstruction },
+        { role: "user", content: options.userPrompt },
+      ],
       temperature: options.temperature,
     });
     return { text, slot };
+  } catch (err) {
+    if (isNetworkOrTimeoutError(err)) {
+      throw new Error(formatFriendlyNetworkError("文字生成失败"));
+    }
+    throw err;
   }
-
-  const text = await callOpenAiCompatibleChat({
-    providerId: slot.providerId,
-    model: slot.model,
-    apiKey,
-    baseUrl,
-    messages: [
-      { role: "system", content: options.systemInstruction },
-      { role: "user", content: options.userPrompt },
-    ],
-    temperature: options.temperature,
-  });
-  return { text, slot };
 }
 
 /* ============================================================================
@@ -1476,6 +1487,9 @@ export async function generateMusic(
     };
   } catch (err) {
     if (err instanceof MissingAiConfigError) throw err;
+    if (isNetworkOrTimeoutError(err)) {
+      throw new Error(formatFriendlyNetworkError("年度主题曲生成失败"));
+    }
     const rawMsg = err instanceof Error ? err.message : String(err);
     if (
       rawMsg.includes("未返回音频数据") ||
@@ -1540,15 +1554,168 @@ async function downloadAuthenticatedVideo(
   };
 }
 
+interface ExtractedVideoPayload {
+  base64?: string;
+  uri?: string;
+  mimeType?: string;
+}
+
+function readVideoFromNode(node: Record<string, unknown>): ExtractedVideoPayload | null {
+  const typeVal = typeof node.type === "string" ? node.type.toLowerCase() : "";
+  const mimeRaw =
+    typeof node.mime_type === "string"
+      ? node.mime_type
+      : typeof node.mimeType === "string"
+        ? node.mimeType
+        : "";
+  const isVideoMime = mimeRaw.toLowerCase().startsWith("video/");
+
+  // Direct inlineData shape ({ inlineData: { data, mimeType } })
+  const inline = node.inlineData as Record<string, unknown> | undefined;
+  if (inline && typeof inline === "object") {
+    const iMime =
+      typeof inline.mimeType === "string"
+        ? inline.mimeType
+        : typeof inline.mime_type === "string"
+          ? inline.mime_type
+          : "";
+    const iData = typeof inline.data === "string" ? inline.data : undefined;
+    if (iData && (iMime.toLowerCase().startsWith("video/") || typeVal === "video")) {
+      return { base64: iData, mimeType: iMime || "video/mp4" };
+    }
+  }
+
+  // Explicit video object ({ type: "video", data/videoBytes/uri, mime_type/mimeType })
+  if (typeVal === "video" || isVideoMime) {
+    const data =
+      typeof node.data === "string"
+        ? node.data
+        : typeof node.videoBytes === "string"
+          ? node.videoBytes
+          : undefined;
+    const uri =
+      typeof node.uri === "string"
+        ? node.uri
+        : typeof node.url === "string"
+          ? node.url
+          : undefined;
+    if (data || uri) {
+      return {
+        base64: data,
+        uri,
+        mimeType: mimeRaw || "video/mp4",
+      };
+    }
+  }
+
+  // Nested `video` field ({ video: { data | videoBytes | uri, mime_type | mimeType } })
+  if (node.video && typeof node.video === "object") {
+    const v = node.video as Record<string, unknown>;
+    const vData =
+      typeof v.data === "string"
+        ? v.data
+        : typeof v.videoBytes === "string"
+          ? v.videoBytes
+          : undefined;
+    const vUri = typeof v.uri === "string" ? v.uri : undefined;
+    const vMime =
+      typeof v.mime_type === "string"
+        ? v.mime_type
+        : typeof v.mimeType === "string"
+          ? v.mimeType
+          : "video/mp4";
+    if (vData || vUri) {
+      return { base64: vData, uri: vUri, mimeType: vMime };
+    }
+  }
+
+  return null;
+}
+
+function walkForVideoPayload(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth = 0
+): ExtractedVideoPayload | null {
+  if (!value || typeof value !== "object" || depth > 8) return null;
+  if (seen.has(value)) return null;
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = walkForVideoPayload(item, seen, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  const obj = value as Record<string, unknown>;
+  const direct = readVideoFromNode(obj);
+  if (direct) return direct;
+
+  for (const key of ["content", "parts", "outputs", "output_video", "video", "response"]) {
+    if (key in obj) {
+      const hit = walkForVideoPayload(obj[key], seen, depth + 1);
+      if (hit) return hit;
+    }
+  }
+
+  return null;
+}
+
+function summarizeInteractionForDebug(interaction: unknown): Record<string, unknown> {
+  if (!interaction || typeof interaction !== "object") {
+    return { kind: typeof interaction };
+  }
+  const obj = interaction as Record<string, unknown>;
+  const steps = Array.isArray(obj.steps) ? obj.steps : [];
+  const stepSummaries = steps.slice(0, 10).map((s) => {
+    if (!s || typeof s !== "object") return { kind: typeof s };
+    const sr = s as Record<string, unknown>;
+    const content = Array.isArray(sr.content) ? sr.content : [];
+    const contentTypes = content.slice(0, 10).map((c) => {
+      if (!c || typeof c !== "object") return typeof c;
+      const cr = c as Record<string, unknown>;
+      return {
+        type: cr.type,
+        mime: cr.mime_type || cr.mimeType,
+        hasData: Boolean(cr.data || cr.videoBytes),
+        hasUri: Boolean(cr.uri || cr.url),
+      };
+    });
+    return {
+      type: sr.type,
+      keys: Object.keys(sr),
+      contentTypes,
+    };
+  });
+
+  return {
+    keys: Object.keys(obj),
+    status: obj.status,
+    stepsCount: steps.length,
+    stepSummaries,
+    hasOutputVideo: Boolean(obj.output_video),
+    outputsCount: Array.isArray(obj.outputs) ? obj.outputs.length : 0,
+  };
+}
+
 function extractVideoPayloadFromInteraction(
   interaction: unknown
-): { base64?: string; uri?: string; mimeType?: string } | null {
+): ExtractedVideoPayload | null {
   if (!interaction || typeof interaction !== "object") return null;
   const obj = interaction as Record<string, unknown>;
+  const seen = new WeakSet<object>();
 
-  // Check output_video direct field if present
+  // 1. Priority: new @google/genai >=2.x / 3.x Interactions API `steps` schema
+  if (Array.isArray(obj.steps)) {
+    const fromSteps = walkForVideoPayload(obj.steps, seen, 0);
+    if (fromSteps) return fromSteps;
+  }
+
+  // 2. Fallback: SDK convenience `output_video` field
   const outVideo = obj.output_video as Record<string, unknown> | undefined;
-  if (outVideo) {
+  if (outVideo && typeof outVideo === "object") {
     const data =
       typeof outVideo.data === "string"
         ? outVideo.data
@@ -1565,20 +1732,12 @@ function extractVideoPayloadFromInteraction(
     if (data || uri) return { base64: data, uri, mimeType };
   }
 
-  // Check outputs array
-  const outputs = Array.isArray(obj.outputs)
-    ? (obj.outputs as Array<Record<string, unknown>>)
-    : [];
-  for (const item of outputs) {
-    if (!item || typeof item !== "object") continue;
-    if (item.type === "video") {
-      const data = typeof item.data === "string" ? item.data : undefined;
-      const uri = typeof item.uri === "string" ? item.uri : undefined;
-      const mimeType =
-        typeof item.mime_type === "string" ? item.mime_type : "video/mp4";
-      if (data || uri) return { base64: data, uri, mimeType };
-    }
+  // 3. Fallback: legacy `outputs` array
+  if (Array.isArray(obj.outputs)) {
+    const fromOutputs = walkForVideoPayload(obj.outputs, seen, 0);
+    if (fromOutputs) return fromOutputs;
   }
+
   return null;
 }
 
@@ -1669,19 +1828,21 @@ export async function generateVideo(
       throw new Error("视频生成完成，但未获取到可下载的视频数据。");
     }
 
-    // Path A (default): Gemini Interactions API (`gemini-omni-1.2-flash` etc.)
+    // Path A (default): Gemini Interactions API v2/v3 (`steps` schema, e.g. `gemini-omni-1.2-flash`)
     options.onProgress?.(12, `正在使用 ${slot.model} 构思年度主题短片…`);
     let interaction = await ai.interactions.create(
       {
         model: slot.model,
         input: prompt,
+        store: true,
       },
       { timeout: 300_000 }
     );
 
+    const activeStatuses = new Set(["in_progress", "running", "queued"]);
     const deadline = Date.now() + 360_000;
     let pollCount = 0;
-    while (interaction.status === "in_progress") {
+    while (activeStatuses.has(String(interaction.status || "").toLowerCase())) {
       if (Date.now() >= deadline) {
         throw new Error("年度主题短片生成超时（已等待 6 分钟），请稍后再试。");
       }
@@ -1692,12 +1853,25 @@ export async function generateVideo(
       interaction = await ai.interactions.get(interaction.id);
     }
 
-    if (interaction.status === "failed" || interaction.status === "cancelled") {
+    const finalStatus = String(interaction.status || "").toLowerCase();
+    if (
+      finalStatus === "failed" ||
+      finalStatus === "cancelled" ||
+      finalStatus === "budget_exceeded"
+    ) {
+      console.warn(
+        "[generateVideo] Interaction did not complete:",
+        summarizeInteractionForDebug(interaction)
+      );
       throw new Error(`年度主题短片生成未完成（状态：${interaction.status}）。`);
     }
 
     const payload = extractVideoPayloadFromInteraction(interaction);
     if (!payload) {
+      console.warn(
+        "[generateVideo] Video payload not found in interaction response:",
+        summarizeInteractionForDebug(interaction)
+      );
       throw new Error(
         `模型「${slot.model}」未返回视频内容。请确认模型名称正确且支持视频输出。`
       );
@@ -1719,6 +1893,9 @@ export async function generateVideo(
     throw new Error("视频接口未返回有效的视频数据。");
   } catch (err) {
     if (err instanceof MissingAiConfigError) throw err;
+    if (isNetworkOrTimeoutError(err)) {
+      throw new Error(formatFriendlyNetworkError("年度主题短片生成失败"));
+    }
     const rawMsg = err instanceof Error ? err.message : String(err);
     if (
       rawMsg.includes("年度主题短片") ||

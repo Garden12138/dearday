@@ -180,12 +180,16 @@ const api: DearDayAPI = {
     delete: (year) => ipcRenderer.invoke("yearReview:delete", year),
     saveShareImage: (payload) =>
       ipcRenderer.invoke("yearReview:saveShareImage", payload),
-    regenerateVisuals: (year) =>
-      ipcRenderer.invoke("yearReview:regenerateVisuals", year),
-    generateThemeMusic: (year) =>
-      ipcRenderer.invoke("yearReview:generateThemeMusic", year),
-    generateThemeVideo: (year) =>
-      ipcRenderer.invoke("yearReview:generateThemeVideo", year),
+    regenerateVisuals: (year, options) =>
+      ipcRenderer.invoke("yearReview:regenerateVisuals", year, options),
+    generateThemeMusic: (year, options) =>
+      ipcRenderer.invoke("yearReview:generateThemeMusic", year, options),
+    generateThemeVideo: (year, options) =>
+      ipcRenderer.invoke("yearReview:generateThemeVideo", year, options),
+    reviseCreativeDraft: (year, payload) =>
+      ipcRenderer.invoke("yearReview:reviseCreativeDraft", year, payload),
+    saveCreativeDraft: (year, patch) =>
+      ipcRenderer.invoke("yearReview:saveCreativeDraft", year, patch),
     saveThemeVideoCopy: (year) =>
       ipcRenderer.invoke("yearReview:saveThemeVideoCopy", year),
     saveThemeMusicCopy: (year) =>

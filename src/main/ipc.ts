@@ -26,6 +26,8 @@ import type {
   RestoreMode,
   SettingsPatchInput,
   SplitSegmentInput,
+  YearReviewCreativeDraftPatch,
+  YearReviewReviseTarget,
   UpdateEntryInput,
 } from "@shared/types";
 import { closeDb } from "./db";
@@ -118,6 +120,8 @@ import {
   getYearReview,
   listYearReviewArchive,
   regenerateYearReviewVisuals,
+  reviseYearReviewCreativeDraft,
+  saveYearReviewCreativeDraft,
   saveYearReviewCustomBgm,
   saveYearReviewLetterToNextYear,
 } from "./services/year-review";
@@ -909,7 +913,11 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     async (
       _e,
       year: number,
-      options?: { useAi?: boolean; forceRegenerateMonths?: boolean }
+      options?: {
+        useAi?: boolean;
+        forceRegenerateMonths?: boolean;
+        skipVisuals?: boolean;
+      }
     ) => {
       return generateYearReview(year, options);
     }
@@ -954,17 +962,50 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     }
   );
 
-  ipcMain.handle("yearReview:regenerateVisuals", async (_e, year: number) => {
-    return regenerateYearReviewVisuals(year);
-  });
+  ipcMain.handle(
+    "yearReview:regenerateVisuals",
+    async (
+      _e,
+      year: number,
+      options?: {
+        prompts?: { cover?: string; highlight?: string; ending?: string };
+      }
+    ) => {
+      return regenerateYearReviewVisuals(year, options);
+    }
+  );
 
-  ipcMain.handle("yearReview:generateThemeMusic", async (_e, year: number) => {
-    return generateYearReviewThemeMusic(year);
-  });
+  ipcMain.handle(
+    "yearReview:generateThemeMusic",
+    async (_e, year: number, options?: { customPrompt?: string }) => {
+      return generateYearReviewThemeMusic(year, options);
+    }
+  );
 
-  ipcMain.handle("yearReview:generateThemeVideo", async (_e, year: number) => {
-    return generateYearReviewThemeVideo(year);
-  });
+  ipcMain.handle(
+    "yearReview:generateThemeVideo",
+    async (_e, year: number, options?: { customPrompt?: string }) => {
+      return generateYearReviewThemeVideo(year, options);
+    }
+  );
+
+  ipcMain.handle(
+    "yearReview:reviseCreativeDraft",
+    async (
+      _e,
+      year: number,
+      payload: { target: YearReviewReviseTarget; userFeedback?: string }
+    ) => {
+      return reviseYearReviewCreativeDraft(year, payload);
+    }
+  );
+
+  ipcMain.handle(
+    "yearReview:saveCreativeDraft",
+    (_e, year: number, patch: YearReviewCreativeDraftPatch) => {
+      return saveYearReviewCreativeDraft(year, patch);
+    }
+  );
 
   ipcMain.handle("yearReview:saveThemeVideoCopy", async (_e, year: number) => {
     const review = getYearReview(year);

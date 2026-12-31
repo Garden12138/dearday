@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { Readable } from "stream";
 import zlib from "zlib";
 import {
   app,
@@ -33,6 +34,7 @@ import {
   triggerEntryAiInBackground,
 } from "./services/batch-queue";
 import { setYearReviewProgressListener } from "./services/year-review";
+import { installProxyAwareFetch } from "./services/network";
 import {
   createEntry,
   getEntriesByLogicalDate,
@@ -539,17 +541,51 @@ function serveLocalFileWithRange(
 ): Response {
   const stat = fs.statSync(absPath);
   const fileSize = stat.size;
+  const isHead = request.method?.toUpperCase() === "HEAD";
   const range = request.headers.get("range");
+
+  const baseHeaders: Record<string, string> = {
+    "Content-Type": contentType,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-cache",
+  };
 
   if (range) {
     const match = range.match(/bytes=(\d*)-(\d*)/);
-    const start = match && match[1] ? parseInt(match[1], 10) : 0;
-    const end =
-      match && match[2]
-        ? parseInt(match[2], 10)
-        : Math.min(fileSize - 1, start + 1024 * 1024);
+    if (!match) {
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${fileSize}` },
+      });
+    }
 
-    if (start >= fileSize || end >= fileSize || start > end) {
+    let start: number;
+    let end: number;
+    if (!match[1] && match[2]) {
+      // Suffix-byte-range-spec: bytes=-N (last N bytes)
+      const suffixLen = parseInt(match[2], 10);
+      if (!Number.isFinite(suffixLen) || suffixLen <= 0 || fileSize === 0) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${fileSize}` },
+        });
+      }
+      start = Math.max(0, fileSize - suffixLen);
+      end = fileSize - 1;
+    } else {
+      start = match[1] ? parseInt(match[1], 10) : 0;
+      end = match[2] ? Math.min(fileSize - 1, parseInt(match[2], 10)) : fileSize - 1;
+    }
+
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      fileSize === 0 ||
+      start < 0 ||
+      start >= fileSize ||
+      end >= fileSize ||
+      start > end
+    ) {
       return new Response(null, {
         status: 416,
         headers: { "Content-Range": `bytes */${fileSize}` },
@@ -557,34 +593,34 @@ function serveLocalFileWithRange(
     }
 
     const chunkSize = end - start + 1;
-    const buf = Buffer.alloc(chunkSize);
-    const fd = fs.openSync(absPath, "r");
-    try {
-      fs.readSync(fd, buf, 0, chunkSize, start);
-    } finally {
-      fs.closeSync(fd);
+    const headers = {
+      ...baseHeaders,
+      "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+      "Content-Length": String(chunkSize),
+    };
+
+    if (isHead) {
+      return new Response(null, { status: 206, headers });
     }
 
-    return new Response(new Uint8Array(buf), {
-      status: 206,
-      headers: {
-        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-        "Accept-Ranges": "bytes",
-        "Content-Length": String(chunkSize),
-        "Content-Type": contentType,
-      },
-    });
+    const webStream = Readable.toWeb(
+      fs.createReadStream(absPath, { start, end })
+    ) as unknown as ReadableStream<Uint8Array>;
+    return new Response(webStream, { status: 206, headers });
   }
 
-  const fullBuf = fs.readFileSync(absPath);
-  return new Response(new Uint8Array(fullBuf), {
-    status: 200,
-    headers: {
-      "Content-Type": contentType,
-      "Content-Length": String(fileSize),
-      "Accept-Ranges": "bytes",
-    },
-  });
+  const headers = {
+    ...baseHeaders,
+    "Content-Length": String(fileSize),
+  };
+  if (isHead) {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const webStream = Readable.toWeb(
+    fs.createReadStream(absPath)
+  ) as unknown as ReadableStream<Uint8Array>;
+  return new Response(webStream, { status: 200, headers });
 }
 
 function registerAudioProtocol(): void {
@@ -676,6 +712,9 @@ function createMainWindow(): void {
 app.setName("DearDay");
 
 app.whenReady().then(async () => {
+  // 0. Route external HTTP/HTTPS requests through Chromium system proxy stack (VPN-friendly)
+  installProxyAwareFetch();
+
   // 1. Register macOS Keychain safeStorage adapter
   registerSafeStorage({
     isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),

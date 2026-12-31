@@ -388,9 +388,25 @@ export interface YearReviewSoundtrack {
 export interface YearReviewPersonaTheme {
   title: string;
   subtitle: string;
+  musicNotesCn?: string;
   musicPrompt: string;
+  videoStoryboardCn?: string;
   videoPrompt: string;
 }
+
+export interface YearReviewCreativeDraftPatch {
+  title?: string;
+  subtitle?: string;
+  musicNotesCn?: string;
+  musicPrompt?: string;
+  videoStoryboardCn?: string;
+  videoPrompt?: string;
+  coverPrompt?: string;
+  highlightPrompt?: string;
+  endingPrompt?: string;
+}
+
+export type YearReviewReviseTarget = "music" | "video" | "visuals";
 
 export interface YearReviewThemeMusic {
   relPath: string;
@@ -1045,7 +1061,11 @@ export interface DearDayAPI {
     get: (year: number) => Promise<YearReviewDTO | null>;
     generate: (
       year: number,
-      options?: { useAi?: boolean; forceRegenerateMonths?: boolean }
+      options?: {
+        useAi?: boolean;
+        forceRegenerateMonths?: boolean;
+        skipVisuals?: boolean;
+      }
     ) => Promise<YearReviewDTO>;
     saveLetterToNextYear: (
       year: number,
@@ -1056,9 +1076,28 @@ export interface DearDayAPI {
       pngBase64: string;
       defaultFileName: string;
     }) => Promise<{ canceled: boolean; filePath?: string }>;
-    regenerateVisuals: (year: number) => Promise<YearReviewDTO>;
-    generateThemeMusic: (year: number) => Promise<YearReviewDTO>;
-    generateThemeVideo: (year: number) => Promise<YearReviewDTO>;
+    regenerateVisuals: (
+      year: number,
+      options?: {
+        prompts?: { cover?: string; highlight?: string; ending?: string };
+      }
+    ) => Promise<YearReviewDTO>;
+    generateThemeMusic: (
+      year: number,
+      options?: { customPrompt?: string }
+    ) => Promise<YearReviewDTO>;
+    generateThemeVideo: (
+      year: number,
+      options?: { customPrompt?: string }
+    ) => Promise<YearReviewDTO>;
+    reviseCreativeDraft: (
+      year: number,
+      payload: { target: YearReviewReviseTarget; userFeedback?: string }
+    ) => Promise<YearReviewDTO>;
+    saveCreativeDraft: (
+      year: number,
+      patch: YearReviewCreativeDraftPatch
+    ) => Promise<YearReviewDTO>;
     saveThemeVideoCopy: (
       year: number
     ) => Promise<{ canceled: boolean; filePath?: string }>;

@@ -11,12 +11,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { AI_PROVIDER_PRESETS } from "@shared/ai-presets";
-import type {
-  AiModelSlot,
-  MentionSentiment,
-  MoodCategory,
-} from "@shared/types";
+import type { MentionSentiment, MoodCategory } from "@shared/types";
 import { useDesktop } from "../context/DesktopContext";
 import { formatAcceleratorForMac } from "../utils/shortcuts";
 import { encodeBlobToWav16k } from "../utils/wavEncoder";
@@ -42,19 +37,6 @@ interface VoiceStudioProps {
 
 type StudioState = "idle" | "recording" | "paused" | "processing";
 
-function canSlotHandleAudioDirectly(slot: AiModelSlot): boolean {
-  if (slot.providerId === "gemini") return true;
-  if (/whisper|transcribe/i.test(slot.model)) return false;
-  if (
-    slot.providerId === "bailian" ||
-    slot.providerId === "openai" ||
-    slot.providerId === "custom"
-  ) {
-    return /omni|audio/i.test(slot.model);
-  }
-  return false;
-}
-
 export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const { settings, navigate } = useDesktop();
   const [state, setState] = useState<StudioState>("idle");
@@ -75,67 +57,11 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
 
   const hasAiConfigured = Boolean(settings?.ai.hasAnyConfiguredProvider);
   const voiceSlot = settings?.ai.resolvedSlots.voice || null;
-  const writingSlot = settings?.ai.resolvedSlots.writing || null;
-
-  const getShortProviderLabel = (providerId: AiModelSlot["providerId"]) => {
-    if (providerId === "custom") {
-      return (
-        settings?.ai.providers.custom?.label ||
-        AI_PROVIDER_PRESETS.custom.shortLabel
-      );
-    }
-    return AI_PROVIDER_PRESETS[providerId]?.shortLabel || providerId;
-  };
-
-  const voiceModelBadge = (() => {
-    const voiceConfigured = Boolean(
+  const hasVoiceReady = Boolean(
+    hasAiConfigured &&
       voiceSlot?.model &&
-        settings?.ai.providers[voiceSlot.providerId]?.apiKeyConfigured
-    );
-    if (!voiceConfigured || !voiceSlot) {
-      return {
-        isUnconfigured: true,
-        label: "未配置语音模型 · 去设置",
-        title: "点击前往「设置 → AI 模型」配置语音识别服务商",
-      };
-    }
-
-    if (!writingSlot?.model) {
-      const voiceLabel = getShortProviderLabel(voiceSlot.providerId);
-      return {
-        isUnconfigured: false,
-        label: `${voiceLabel} · ${voiceSlot.model}`,
-        title: `语音识别：${voiceLabel} · ${voiceSlot.model}（点击前往设置调整）`,
-      };
-    }
-
-    const sameSlot =
-      voiceSlot.providerId === writingSlot.providerId &&
-      voiceSlot.model === writingSlot.model;
-    const hasExplicitVoice = Boolean(
-      settings?.ai.routing.useCustomPerTask &&
-        settings?.ai.routing.tasks.voice?.model
-    );
-    const isSingleStep =
-      sameSlot || (canSlotHandleAudioDirectly(writingSlot) && !hasExplicitVoice);
-
-    const voiceProviderLabel = getShortProviderLabel(voiceSlot.providerId);
-    const writingProviderLabel = getShortProviderLabel(writingSlot.providerId);
-
-    if (isSingleStep) {
-      return {
-        isUnconfigured: false,
-        label: `${writingProviderLabel} · ${writingSlot.model}`,
-        title: `语音与成稿：${writingProviderLabel} · ${writingSlot.model}（点击前往设置调整）`,
-      };
-    }
-
-    return {
-      isUnconfigured: false,
-      label: `${voiceSlot.model} → ${writingSlot.model}`,
-      title: `语音识别：${voiceProviderLabel} · ${voiceSlot.model}｜日记成稿：${writingProviderLabel} · ${writingSlot.model}（点击前往设置调整）`,
-    };
-  })();
+      settings?.ai.providers[voiceSlot.providerId]?.apiKeyConfigured
+  );
 
   const cleanupAudioResources = useCallback(() => {
     if (timerRef.current) {
@@ -439,9 +365,9 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   );
 
   return (
-    <section className="journal-paper mx-auto mb-6 max-w-[760px] rounded-2xl px-6 py-5 sm:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+    <section className="journal-paper group mx-auto mb-6 max-w-[760px] rounded-2xl px-6 py-5 sm:px-8">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <div className="relative flex items-center justify-center">
             {state === "recording" && (
               <span
@@ -487,9 +413,9 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
             </button>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-editorial text-base text-[var(--text-primary)]">
+              <span className="truncate font-editorial text-base text-[var(--text-primary)]">
                 {state === "idle"
                   ? "深夜语音倾诉"
                   : state === "recording"
@@ -499,12 +425,12 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
                       : "正在将口述沉淀为你的笔触…"}
               </span>
               {(state === "recording" || state === "paused") && (
-                <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-xs tabular-nums text-[var(--accent-amber)]">
+                <span className="shrink-0 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-xs tabular-nums text-[var(--accent-amber)]">
                   {formatTimer(elapsedSec)}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+            <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
               {state === "idle"
                 ? `随时按 ${voiceShortcutDisplay} 开口倾诉，支持「暂停思考 / 继续补充」`
                 : state === "recording"
@@ -516,58 +442,25 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {state === "idle" &&
-            (hasAiConfigured ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: "settings", tab: "ai" })}
-                  title={voiceModelBadge.title}
-                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] transition-colors"
-                  style={
-                    voiceModelBadge.isUnconfigured
-                      ? {
-                          borderColor: "rgba(212, 163, 115, 0.4)",
-                          backgroundColor: "var(--accent-amber-soft)",
-                          color: "var(--accent-amber)",
-                        }
-                      : {
-                          borderColor: "var(--border-subtle)",
-                          backgroundColor: "var(--bg-surface)",
-                          color: "var(--text-secondary)",
-                        }
-                  }
-                >
-                  <Sparkles
-                    className="h-3 w-3 shrink-0"
-                    style={{
-                      color: voiceModelBadge.isUnconfigured
-                        ? "var(--accent-amber)"
-                        : "var(--text-muted)",
-                    }}
-                  />
-                  <span className="truncate">{voiceModelBadge.label}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void pickLocalAudio()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                  title="选择本地语音备忘录或音频文件"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>导入录音</span>
-                </button>
-              </>
+            (hasVoiceReady ? (
+              <button
+                type="button"
+                onClick={() => void pickLocalAudio()}
+                className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-muted)] opacity-75 transition-all hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] hover:opacity-100 group-hover:opacity-100"
+                title="选择本地语音备忘录或音频文件"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>导入录音</span>
+              </button>
             ) : (
               <button
                 type="button"
                 onClick={() => navigate({ view: "settings", tab: "ai" })}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-amber)]/40 bg-[var(--accent-amber-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent-amber)] transition-colors hover:bg-[var(--accent-amber)] hover:text-[#151311]"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent-amber)]/40 bg-[var(--accent-amber-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-amber)] transition-colors hover:bg-[var(--accent-amber)] hover:text-[#151311]"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>配置 AI 模型开启语音成稿</span>
+                <span>配置语音模型</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             ))}

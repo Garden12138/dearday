@@ -11,19 +11,21 @@ import {
 import {
   MOOD_META,
   type YearReviewArchiveItem,
-  type YearReviewProgressEvent,
 } from "@shared/types";
 import { useDesktop } from "../context/DesktopContext";
+import { YearReviewCreateWizardModal } from "../components/year-review/YearReviewCreateWizardModal";
 import { renderYearReviewSharePng } from "../utils/shareCardCanvas";
 
 export function YearReviewView() {
   const { settings, dataRevision, navigate } = useDesktop();
   const [items, setItems] = useState<YearReviewArchiveItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [generatingYear, setGeneratingYear] = useState<number | null>(null);
-  const [progress, setProgress] = useState<YearReviewProgressEvent | null>(null);
   const [openMenuYear, setOpenMenuYear] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wizardState, setWizardState] = useState<{
+    year: number;
+    forceRegenerateMonths: boolean;
+  } | null>(null);
 
   const hasAiConfigured = Boolean(settings?.ai.hasAnyConfiguredProvider);
 
@@ -41,30 +43,10 @@ export function YearReviewView() {
     void loadArchive();
   }, [dataRevision]);
 
-  useEffect(() => {
-    return window.dearday.yearReview.onProgress((ev) => setProgress(ev));
-  }, []);
-
-  const handleGenerateAndOpen = async (
-    year: number,
-    forceRegenerateMonths = false
-  ) => {
-    setGeneratingYear(year);
+  const openWizard = (year: number, forceRegenerateMonths = false) => {
     setError(null);
     setOpenMenuYear(null);
-    try {
-      await window.dearday.yearReview.generate(year, {
-        useAi: hasAiConfigured,
-        forceRegenerateMonths,
-      });
-      await loadArchive();
-      navigate({ view: "yearReviewPlayer", year });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "生成年度回望失败");
-    } finally {
-      setGeneratingYear(null);
-      setProgress(null);
-    }
+    setWizardState({ year, forceRegenerateMonths });
   };
 
   const handleQuickExportShare = async (year: number) => {
@@ -123,29 +105,6 @@ export function YearReviewView() {
         </div>
       )}
 
-      {generatingYear && progress && (
-        <div className="journal-paper space-y-2 rounded-2xl px-6 py-4 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-2 text-[var(--accent-amber)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>{progress.message}</span>
-            </span>
-            <span className="tabular-nums text-[var(--text-muted)]">
-              {progress.percent}%
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${progress.percent}%`,
-                backgroundColor: "var(--accent-amber)",
-              }}
-            />
-          </div>
-        </div>
-      )}
-
       {error && (
         <div className="rounded-xl border border-[#C28274]/40 bg-[#C28274]/10 px-4 py-3 text-xs text-[#C28274]">
           {error}
@@ -182,7 +141,7 @@ export function YearReviewView() {
             const moodMeta = item.dominantCategory
               ? MOOD_META[item.dominantCategory]
               : MOOD_META.warm;
-            const busy = generatingYear === item.year;
+            const busy = false;
             const hasReview = Boolean(item.review);
             const primaryLabel = hasReview
               ? "打开回望"
@@ -239,9 +198,7 @@ export function YearReviewView() {
                         >
                           <button
                             type="button"
-                            onClick={() =>
-                              void handleGenerateAndOpen(item.year, false)
-                            }
+                            onClick={() => openWizard(item.year, false)}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
                           >
                             <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
@@ -299,7 +256,7 @@ export function YearReviewView() {
                   onClick={() =>
                     hasReview
                       ? navigate({ view: "yearReviewPlayer", year: item.year })
-                      : void handleGenerateAndOpen(item.year, false)
+                      : openWizard(item.year, false)
                   }
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition-opacity disabled:opacity-55"
                   style={{
@@ -323,6 +280,22 @@ export function YearReviewView() {
           })}
         </div>
       )}
+
+      <YearReviewCreateWizardModal
+        open={Boolean(wizardState)}
+        year={wizardState?.year ?? new Date().getFullYear()}
+        mode="full"
+        forceRegenerateMonths={wizardState?.forceRegenerateMonths ?? false}
+        onClose={() => setWizardState(null)}
+        onCompleted={(review) => {
+          void loadArchive();
+          navigate({ view: "yearReviewPlayer", year: review.year });
+        }}
+        onOpenPlayerOnly={(y) => {
+          void loadArchive();
+          navigate({ view: "yearReviewPlayer", year: y });
+        }}
+      />
     </div>
   );
 }

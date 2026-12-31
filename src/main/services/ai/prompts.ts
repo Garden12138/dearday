@@ -375,11 +375,13 @@ export const YEAR_REVIEW_SUMMARY_SYSTEM_PROMPT = `你是这本私人日记本本
 5. 【年度来信】以“我”（这本日记本）的口吻写给作者，150～250 字，像一位一直安静陪着的老朋友：记得具体的夜晚和小事，不总结人生、不提要求，结尾自然收住。
 6. 【年度心境词】2～4 字，富有文学感（如“释怀”“慢慢变好”“在路上”）。
 7. 【视觉插画意象与音乐氛围】同时为这一年设计 3 幅无文字的治愈电影感插画描述（visual_scenes：cover_prompt 封面夜色、highlight_prompt 高光意象、ending_prompt 黎明/结尾收束）与一个整体配乐气质 music_mood（四选一：warm_piano / rainy_lofi / starlight_ambient / bright_kalimba）。插画描述必须用英文写给绘图模型，严禁出现任何文字、字母、水印、真实人名或具体隐私细节，保持深夜暖炭褐底色与琥珀柔光氛围。
-8. 【人物年度主题 persona_theme】基于全年经历、心境曲线、重要足迹与高光，提炼一个温暖而电影感的「人物年度主题」：
-   - title：4～10字主题片名（如「穿过雨季的灯火」「慢慢落地的一年」），不要套话；
-   - subtitle：一句话温柔注脚（12～28字）；
-   - music_prompt：英文为主，写给音乐模型（如 Lyria）生成 90～120 秒可循环播放的克制治愈年度主题曲，写明风格、乐器编配、情绪起伏与节奏（如 warm felt piano, soft cello, delicate rain texture, subtle arc from quiet reflection to gentle hope, loopable, instrumental or minimal wordless hums），严禁包含真实人名和私密细节；
-   - video_prompt：英文为主，写给视频模型生成 8～12 秒电影质感、无文字水印的收官主题短片（如 city night bokeh, warm lamp beside a rain-streaked window, subtle passage of seasons, poetic slow camera movement），严禁出现真实人名、可辨认正脸特写或文字字幕要求。`;
+8. 【人物年度主题 persona_theme（作曲家视角 + 导演视角）】基于全年经历、心境曲线、重要足迹、真实关键词与高光事件，提炼一个温暖而电影感的「人物年度主题」：
+   - title：4～12字主题片名（如「穿过雨季的灯火」「慢慢落地的一年」），不要套话；
+   - subtitle：15～36字完整温柔注脚，不要半句话截断；
+   - music_notes_cn：【独立电影配乐作曲家视角】60～120字中文编曲手记，具体说明如何把这一年的情绪弧线（低谷、习惯沉淀、温暖瞬间、岁末心境）与生活意象转化为乐器编配、节奏起伏与段落结构；
+   - music_prompt：英文编曲提示词（给 Lyria 等音乐模型执行），必须写明具体主奏与伴奏乐器、情绪起承转合（如从安静内省过渡到温暖释怀）、BPM/律动感、音色质感（如 felt piano, acoustic guitar, warm cello, subtle vinyl warmth）、时长约 90～120 秒、可循环聆听、纯器乐或极克制无词哼唱；严禁包含真实人名与隐私细节；
+   - video_storyboard_cn：【华语文艺片/个人纪录片导演视角】60～140字中文分镜脚本，必须从全年真实关键词、高光事件与生活习惯中选取 2～3 个最具个人辨识度的具体生活物件或温暖瞬间（如练习的乐器琴弦、相机取景器与金色日落、暖光桌边两杯热饮、傍晚书桌台灯、黄昏并肩背影），编排 2～3 个自然衔接的镜头画面、光线与情绪收束，让作者一眼看懂将拍出什么；
+   - video_prompt：英文导演拍摄提示词（给视频模型执行），描述 8～12 秒、2～3 个自然衔接镜头的电影收官短片。严格禁止俗套与违和画面（禁止空荡湿人行道、禁止车辆/自行车横穿人行道等违背物理常识的动作、禁止悬浮单叶等廉价特效感画面）。必须指定 35mm 暖调胶片美学（Kodak Portra aesthetic, warm golden-hour & amber tungsten light, soft shallow depth of field, natural subtle camera movement, gentle ambient sound），并强制在末尾包含："strictly no text, no subtitles, no logos, no watermarks, no recognizable front-facing human faces (use silhouettes, hands, over-the-shoulder or distant warm framing instead)."`;
 
 export const YEAR_REVIEW_SUMMARY_JSON_HINT = `请严格只输出一个合法 JSON 对象，不要包含任何解释文字或 Markdown 代码块：
 {
@@ -396,10 +398,12 @@ export const YEAR_REVIEW_SUMMARY_JSON_HINT = `请严格只输出一个合法 JSO
     "ending_prompt": "无文字安静结尾插画英文描述"
   },
   "persona_theme": {
-    "title": "4～10字人物年度主题片名",
-    "subtitle": "12～28字温柔注脚",
-    "music_prompt": "英文年度主题曲编配描述（90～120秒、可循环、无真实人名与隐私）",
-    "video_prompt": "英文收官主题短片画面描述（8～12秒、电影质感、无文字水印、无真实人名）"
+    "title": "4～12字人物年度主题片名",
+    "subtitle": "15～36字完整温柔注脚",
+    "music_notes_cn": "60～120字作曲家中文编曲手记",
+    "music_prompt": "英文年度主题曲编配描述（乐器、起伏、BPM、音色质感、90～120秒可循环、无真实人名与隐私）",
+    "video_storyboard_cn": "60～140字导演中文分镜脚本（基于全年真实生活物件与高光的2～3个衔接镜头）",
+    "video_prompt": "英文导演拍摄提示词（8～12秒、35mm暖调胶片美学、禁违和街景与廉价特效、无文字水印无正脸）"
   }
 }`;
 
@@ -467,28 +471,41 @@ export const YEAR_REVIEW_SUMMARY_SCHEMA: Schema = {
       properties: {
         title: { type: Type.STRING },
         subtitle: { type: Type.STRING },
+        music_notes_cn: { type: Type.STRING },
         music_prompt: { type: Type.STRING },
+        video_storyboard_cn: { type: Type.STRING },
         video_prompt: { type: Type.STRING },
       },
-      required: ["title", "subtitle", "music_prompt", "video_prompt"],
+      required: [
+        "title",
+        "subtitle",
+        "music_notes_cn",
+        "music_prompt",
+        "video_storyboard_cn",
+        "video_prompt",
+      ],
     },
   },
   required: ["year_mood_word", "keywords", "highlights", "quote", "letter"],
 };
 
-export const PERSONA_THEME_SYSTEM_PROMPT = `你是这本私人日记本本身。请根据作者这一年的日记概况与年度回望信息，提炼一个温暖、电影感、克制治愈的「人物年度主题」，并写好配乐提示词与收官短片提示词。
+export const PERSONA_THEME_SYSTEM_PROMPT = `你是这本私人日记本本身，同时兼备「独立电影配乐作曲家」与「华语文艺片/个人纪录片导演」的审美。请根据作者这一年的日记概况与真实关键词、高光事件，提炼一个温暖、电影感、克制治愈的「人物年度主题」，并写好中文编曲手记 + 英文音乐提示词、中文分镜脚本 + 英文拍摄提示词。
 
 要求：
-1. title：4～10字片名，具体有画面感，禁止套话鸡汤；
-2. subtitle：12～28字温柔注脚；
-3. music_prompt：英文为主，写给音乐模型生成 90～120 秒可循环的年度主题曲（乐器、氛围、节奏、起伏），严禁真实人名与隐私细节；
-4. video_prompt：英文为主，写给视频模型生成 8～12 秒无文字水印、电影感、安静诗意的收官主题短片，严禁真实人名、可辨认正脸特写或字幕。`;
+1. title：4～12字片名，具体有画面感，禁止套话鸡汤；
+2. subtitle：15～36字完整温柔注脚；
+3. music_notes_cn（60～120字中文）：解释如何将全年情绪曲线与生活意象转化为乐器编配、节奏起伏与段落结构；
+4. music_prompt（英文）：写明主奏/伴奏乐器、情绪起承转合、BPM/律动、音色质感（felt piano / acoustic guitar / warm cello / subtle vinyl warmth）、90～120秒可循环、纯器乐或极克制无词哼唱，严禁真实人名与隐私；
+5. video_storyboard_cn（60～140字中文）：必须从真实关键词与高光事件中选取 2～3 个最具个人辨识度的生活物件或温暖瞬间（如乐器琴弦、相机取景器与金色日落、暖光桌边两杯热饮、傍晚书桌台灯、黄昏并肩背影），编排 2～3 个自然衔接的镜头与情绪收束；
+6. video_prompt（英文）：8～12 秒电影收官短片，35mm 暖调胶片美学（Kodak Portra aesthetic, warm golden-hour & amber tungsten light, soft shallow depth of field, natural subtle camera movement, gentle ambient sound）。严禁空荡湿人行道、禁止车辆/自行车横穿人行道等违背常识动作、禁止悬浮单叶等廉价特效。结尾必须注明：strictly no text, no subtitles, no logos, no watermarks, no recognizable front-facing human faces (use silhouettes, hands, over-the-shoulder or distant warm framing instead).`;
 
 export const PERSONA_THEME_JSON_HINT = `请严格只输出一个合法 JSON 对象：
 {
-  "title": "4～10字人物年度主题片名",
-  "subtitle": "12～28字温柔注脚",
+  "title": "4～12字人物年度主题片名",
+  "subtitle": "15～36字完整温柔注脚",
+  "music_notes_cn": "60～120字作曲家中文编曲手记",
   "music_prompt": "英文音乐生成提示词",
+  "video_storyboard_cn": "60～140字导演中文分镜脚本",
   "video_prompt": "英文视频生成提示词"
 }`;
 
@@ -497,10 +514,59 @@ export const PERSONA_THEME_SCHEMA: Schema = {
   properties: {
     title: { type: Type.STRING },
     subtitle: { type: Type.STRING },
+    music_notes_cn: { type: Type.STRING },
     music_prompt: { type: Type.STRING },
+    video_storyboard_cn: { type: Type.STRING },
     video_prompt: { type: Type.STRING },
   },
-  required: ["title", "subtitle", "music_prompt", "video_prompt"],
+  required: [
+    "title",
+    "subtitle",
+    "music_notes_cn",
+    "music_prompt",
+    "video_storyboard_cn",
+    "video_prompt",
+  ],
+};
+
+export const REVISE_MUSIC_DRAFT_SYSTEM_PROMPT = `你是一位独立电影配乐作曲家。请结合作者这一年的日记氛围、当前已有的编曲方案，以及作者提出的新修改意见，重新打磨年度主题曲的编曲方案。
+要求：
+1. music_notes_cn：60～120字中文编曲手记，直白温暖地说清乐器、节奏、段落起伏与回应了作者哪条想法；
+2. music_prompt：英文给 Lyria 等音乐模型执行，写明具体主奏与伴奏乐器、BPM、音色质感、情绪起承转合、90～120秒可循环聆听、纯器乐或极克制无词哼唱；严禁包含真实人名与隐私细节。`;
+
+export const REVISE_VIDEO_DRAFT_SYSTEM_PROMPT = `你是一位华语文艺片/个人纪录片导演。请结合作者这一年的真实关键词、高光事件、当前分镜方案，以及作者提出的新修改意见，重新打磨 8～12 秒年度收官短片的分镜脚本与拍摄提示词。
+要求：
+1. video_storyboard_cn：60～140字中文分镜脚本，包含 2～3 个自然衔接的镜头画面、光线与情绪收束，紧扣真实生活物件与作者修改意见；
+2. video_prompt：英文给视频模型执行，指定 35mm 暖调胶片美学（Kodak Portra aesthetic, warm golden-hour & amber tungsten light, soft shallow depth of field, natural subtle camera movement, gentle ambient sound）。严禁空荡湿人行道、违背物理常识动作或悬浮单叶等廉价特效。结尾强制包含："strictly no text, no subtitles, no logos, no watermarks, no recognizable front-facing human faces (use silhouettes, hands, over-the-shoulder or distant warm framing instead)."`;
+
+export const REVISE_VISUALS_DRAFT_SYSTEM_PROMPT = `你是一位克制温柔的电影美术指导。请结合作者这一年的日记氛围、当前 3 张插画描述与修改意见，重新撰写英文插画画面描述（cover_prompt 封面夜色、highlight_prompt 高光意象、ending_prompt 收束微光）。严禁出现任何文字、字母、水印、真实人名或可辨认正脸，保持暖炭褐底色与琥珀柔光胶片质感。`;
+
+export const REVISE_MUSIC_DRAFT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    music_notes_cn: { type: Type.STRING },
+    music_prompt: { type: Type.STRING },
+  },
+  required: ["music_notes_cn", "music_prompt"],
+};
+
+export const REVISE_VIDEO_DRAFT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    video_storyboard_cn: { type: Type.STRING },
+    video_prompt: { type: Type.STRING },
+  },
+  required: ["video_storyboard_cn", "video_prompt"],
+};
+
+export const REVISE_VISUALS_DRAFT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    cover_prompt: { type: Type.STRING },
+    highlight_prompt: { type: Type.STRING },
+    ending_prompt: { type: Type.STRING },
+  },
+  required: ["cover_prompt", "highlight_prompt", "ending_prompt"],
 };
 
 export function buildYearReviewSummaryUserPrompt(params: {

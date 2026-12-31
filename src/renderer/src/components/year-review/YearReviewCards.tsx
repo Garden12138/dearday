@@ -97,8 +97,10 @@ function ClosingThemeFilmCard(props: {
     onExit,
   } = props;
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const theme = review.ai?.personaTheme;
   const themeVideo = review.ai?.themeVideo;
@@ -106,38 +108,68 @@ function ClosingThemeFilmCard(props: {
     ? `dearday-media://local/${themeVideo.relPath
         .split("/")
         .map(encodeURIComponent)
-        .join("/")}`
+        .join("/")}?v=${encodeURIComponent(String(themeVideo.generatedAt || 0))}${
+        reloadNonce > 0 ? `&r=${reloadNonce}` : ""
+      }`
     : null;
 
+  // Reset error & gently attempt muted autoplay whenever videoUrl changes
   useEffect(() => {
-    onVideoAudioStateChange?.(Boolean(videoUrl && playing && !muted));
+    setPlaybackError(null);
+    setPlaying(false);
+    const el = videoRef.current;
+    if (!videoUrl || !el) return;
+    el.muted = true;
+    setMuted(true);
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        // Autoplay may be blocked; user can click play manually
+      });
+    }
+  }, [videoUrl]);
+
+  useEffect(() => {
+    onVideoAudioStateChange?.(Boolean(videoUrl && playing && !muted && !playbackError));
     return () => {
       onVideoAudioStateChange?.(false);
     };
-  }, [videoUrl, playing, muted]);
+  }, [videoUrl, playing, muted, playbackError]);
 
   const togglePlay = () => {
     const el = videoRef.current;
-    if (!el) return;
+    if (!el || playbackError) return;
     if (el.paused) {
-      void el.play();
-      setPlaying(true);
+      const p = el.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => {
+          setPlaying(false);
+        });
+      }
     } else {
       el.pause();
-      setPlaying(false);
     }
   };
 
   const toggleMute = () => {
     const el = videoRef.current;
-    if (!el) return;
+    if (!el || playbackError) return;
     const nextMuted = !muted;
     el.muted = nextMuted;
     setMuted(nextMuted);
     if (!nextMuted && el.paused) {
-      void el.play();
-      setPlaying(true);
+      const p = el.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => {
+          setPlaying(false);
+        });
+      }
     }
+  };
+
+  const handleRetryLoad = () => {
+    setPlaybackError(null);
+    setReloadNonce((n) => n + 1);
   };
 
   return (
@@ -159,6 +191,7 @@ function ClosingThemeFilmCard(props: {
       {videoUrl ? (
         <div className="group relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black/50 shadow-2xl">
           <video
+            key={videoUrl}
             ref={videoRef}
             src={videoUrl}
             autoPlay
@@ -166,16 +199,46 @@ function ClosingThemeFilmCard(props: {
             muted={muted}
             playsInline
             onPlay={() => setPlaying(true)}
+            onPlaying={() => {
+              setPlaybackError(null);
+              setPlaying(true);
+            }}
             onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+            onError={() => {
+              setPlaying(false);
+              setPlaybackError("短片暂时未能正常解码播放，请点击重试加载");
+            }}
             onClick={togglePlay}
             className="aspect-video w-full cursor-pointer object-cover"
           />
-          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/30 to-transparent px-4 py-3">
+          {playbackError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#151311]/90 px-6 text-center backdrop-blur-xs">
+              <Film className="h-6 w-6 text-[var(--accent-amber)]/80" />
+              <p className="text-xs text-[#EAE2D6]">{playbackError}</p>
+              <button
+                type="button"
+                onClick={handleRetryLoad}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-amber)]/45 bg-[var(--accent-amber-soft)] px-4 py-1.5 text-xs text-[var(--accent-amber)] hover:opacity-90"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>重试加载</span>
+              </button>
+            </div>
+          )}
+          <div
+            className={`absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/70 via-black/25 to-transparent px-4 py-3 transition-opacity duration-300 ${
+              playing && !playbackError
+                ? "opacity-0 group-hover:opacity-100"
+                : "opacity-100"
+            }`}
+          >
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={Boolean(playbackError)}
                 onClick={togglePlay}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-white/25"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-white/25 disabled:opacity-40"
                 aria-label={playing ? "暂停短片" : "播放短片"}
               >
                 {playing ? (
@@ -186,8 +249,9 @@ function ClosingThemeFilmCard(props: {
               </button>
               <button
                 type="button"
+                disabled={Boolean(playbackError)}
                 onClick={toggleMute}
-                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] text-white/90 backdrop-blur-xs transition-colors hover:bg-white/25"
+                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] text-white/90 backdrop-blur-xs transition-colors hover:bg-white/25 disabled:opacity-40"
               >
                 {muted ? (
                   <>
@@ -197,16 +261,11 @@ function ClosingThemeFilmCard(props: {
                 ) : (
                   <>
                     <Volume2 className="h-3 w-3 text-[var(--accent-amber)]" />
-                    <span>原声播放中</span>
+                    <span>{playing ? "原声播放中" : "已开启原声"}</span>
                   </>
                 )}
               </button>
             </div>
-            {themeVideo?.modelLabel && (
-              <span className="rounded-full bg-black/45 px-2.5 py-0.5 text-[10px] text-white/75 backdrop-blur-xs">
-                {themeVideo.modelLabel}
-              </span>
-            )}
           </div>
         </div>
       ) : (
