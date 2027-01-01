@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create or overwrite"
         required: true
-        default: "v1.2.0"
+        default: "v1.6.1"
         type: string
 
 permissions:
@@ -144,6 +144,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve release tag
         id: meta
@@ -193,31 +195,63 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          cat <<EOF > release-notes.md
-          ## DearDay ${TAG} — 深夜私密本地日记桌面客户端
+          set -euo pipefail
 
-          基于 \`Electron + electron-vite + React 19 + TypeScript + better-sqlite3\` 构建的本地优先私人日记桌面应用，支持 **macOS（Apple Silicon & Intel）** 与 **Windows（x64）**。
+          # Extract version-specific release notes from CHANGELOG.md (matching "## ${TAG}" or "## [${TAG}]"),
+          # falling back to git log commits since the previous tag.
+          VERSION_NOTES=""
+          if [ -f CHANGELOG.md ]; then
+            VERSION_NOTES=$(awk -v tag="$TAG" '
+              BEGIN { in_section = 0 }
+              /^## / {
+                if (in_section) exit
+                if ($0 == "## " tag || $0 == "## [" tag "]" || index($0, "## " tag " ") == 1 || index($0, "## [" tag "] ") == 1) {
+                  in_section = 1
+                  next
+                }
+              }
+              in_section { print }
+            ' CHANGELOG.md | awk 'NF{p=1} p' | awk '{a[NR]=$0} NF{last=NR} END{for(i=1;i<=last;i++) print a[i]}')
+          fi
 
-          ### 下载与安装
+          if [ -z "$VERSION_NOTES" ]; then
+            PREV_TAG=$(git tag --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)
+            if [ -n "$PREV_TAG" ]; then
+              echo "No CHANGELOG.md section for ${TAG}; generating notes from ${PREV_TAG}..${TAG}"
+              VERSION_NOTES=$(git log --no-merges --pretty=format:"- %s (\`%h\`)" "${PREV_TAG}..HEAD")
+            else
+              VERSION_NOTES=$(git log --no-merges -n 20 --pretty=format:"- %s (\`%h\`)")
+            fi
+          fi
 
-          | 平台 | 安装包 |
-          | --- | --- |
-          | macOS (Apple Silicon, M1/M2/M3/M4) | \`DearDay-*-arm64.dmg\` / \`DearDay-*-arm64-mac.zip\` |
-          | macOS (Intel) | \`DearDay-*-x64.dmg\` / \`DearDay-*-x64-mac.zip\` |
-          | Windows (x64) | \`DearDay-*-win-x64-setup.exe\` / \`DearDay-*-win-x64.zip\` |
-          | Chrome / Arc / Edge 扩展 | \`dearday-web-clipper-${TAG}.zip\` |
+          if [ -z "$VERSION_NOTES" ]; then
+            VERSION_NOTES="- 常规维护与构建更新。"
+          fi
 
-          > 由于 GitHub Actions 构建未配置代码签名证书，首次打开时系统可能提示未验证开发者：
-          > - **macOS**：将 DearDay 拖入 \`Applications\` 后，在终端执行一次 \`xattr -cr /Applications/DearDay.app\`（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。
-          > - **Windows**：若 SmartScreen 弹窗提示，点击「更多信息 → 仍要运行」。
+          {
+            echo "## DearDay ${TAG}"
+            echo ""
+            echo "### 本版更新内容"
+            echo ""
+            echo "$VERSION_NOTES"
+            echo ""
+            echo "### 下载与安装"
+            echo ""
+            echo "| 平台 | 安装包 |"
+            echo "| --- | --- |"
+            echo "| macOS (Apple Silicon, M1/M2/M3/M4) | \`DearDay-*-arm64.dmg\` / \`DearDay-*-arm64-mac.zip\` |"
+            echo "| macOS (Intel) | \`DearDay-*-x64.dmg\` / \`DearDay-*-x64-mac.zip\` |"
+            echo "| Windows (x64) | \`DearDay-*-win-x64-setup.exe\` / \`DearDay-*-win-x64.zip\` |"
+            echo "| Chrome / Arc / Edge 扩展 | \`dearday-web-clipper-${TAG}.zip\` |"
+            echo ""
+            echo "> 由于 GitHub Actions 构建未配置代码签名证书，首次打开时系统可能提示未验证开发者："
+            echo "> - **macOS**：将 DearDay 拖入 \`Applications\` 后，在终端执行一次 \`xattr -cr /Applications/DearDay.app\`（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。"
+            echo "> - **Windows**：若 SmartScreen 弹窗提示，点击「更多信息 → 仍要运行」。"
+          } > release-notes.md
 
-          ### 本版亮点
-          - **原生桌面体验**：无边框暖暗色纸张窗口、\`⌘\\\` 专注模式、托盘常驻（macOS \`⌘Q\` 退出）
-          - **系统级全局快捷键**：\`⌘⇧R\`（Windows 为 \`Ctrl+Shift+R\`）唤起语音倾诉舱，\`⌘⇧D\`（Windows 为 \`Ctrl+Shift+D\`）剪贴板一键存入今晚日记
-          - **系统钥匙串加密**：Gemini API Key 通过 \`safeStorage\` 加密保存在本机
-          - **无损 Day One 导入与手动拆分**：支持原生文件对话框 / 拖拽 \`.json\` / \`.zip\`，随时一键还原
-          - **外部 AI 接入**：内嵌 \`127.0.0.1:3847\` 回环网桥（MCP HTTP + Ingest API）与 \`dearday-mcp\` stdio 模式
-          EOF
+          echo "=== Generated release-notes.md ==="
+          cat release-notes.md
+          echo "=================================="
 
           ASSETS=()
           for f in dist-assets/*; do

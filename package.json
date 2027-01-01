@@ -1,6 +1,6 @@
 {
   "name": "dearday",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "DearDay — 面向长期写作者的 macOS 本地优先深夜私密日记客户端",
   "main": "./out/main/index.js",
   "author": "DearDay",

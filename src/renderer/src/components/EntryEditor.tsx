@@ -144,17 +144,7 @@ export function EntryEditor({
 
   // Clean up any unsaved pending attachment files if user leaves before saving
   useEffect(() => {
-    const handleOpenCircleModal = () => {
-    const el = textareaRef.current;
-    let selected = "";
-    if (el && el.selectionStart !== el.selectionEnd) {
-      selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
-    }
-    setCircleInitialExcerpt(selected || content.trim());
-    setCircleModalOpen(true);
-  };
-
-  return () => {
+    return () => {
       for (const p of pendingRef.current) {
         void window.dearday.attachments.discardPending(p.relPath);
       }
@@ -364,13 +354,13 @@ export function EntryEditor({
   );
 
   const handleSave = useCallback(
-    async (overrides?: Partial<{ isStarred: boolean }>) => {
+    async (overrides?: Partial<{ isStarred: boolean }>): Promise<EntryDTO | null> => {
       const hasContent = Boolean(content.trim());
       const hasAnyAttachment =
         savedAttachments.length > 0 || pendingAttachments.length > 0;
       if (!hasContent && !hasAnyAttachment) {
         setError("先写下几句话，或贴一张图片/附件再保存吧");
-        return;
+        return null;
       }
       setSaving(true);
       setError(null);
@@ -414,8 +404,10 @@ export function EntryEditor({
         setSaveMessage("已保存");
         setTimeout(() => setSaveMessage(null), 2600);
         onSaved?.(saved);
+        return saved;
       } catch (e) {
         setError(e instanceof Error ? e.message : "保存失败");
+        return null;
       } finally {
         setSaving(false);
       }
@@ -451,17 +443,7 @@ export function EntryEditor({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    const handleOpenCircleModal = () => {
-    const el = textareaRef.current;
-    let selected = "";
-    if (el && el.selectionStart !== el.selectionEnd) {
-      selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
-    }
-    setCircleInitialExcerpt(selected || content.trim());
-    setCircleModalOpen(true);
-  };
-
-  return () => window.removeEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleSave]);
 
   const addTag = () => {
@@ -487,13 +469,20 @@ export function EntryEditor({
         .join("/")}`
     : null;
 
-  const handleOpenCircleModal = () => {
+  const handleOpenCircleModal = async () => {
     const el = textareaRef.current;
     let selected = "";
     if (el && el.selectionStart !== el.selectionEnd) {
       selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
     }
-    setCircleInitialExcerpt(selected || content.trim());
+    const initialExcerpt = selected || content.trim();
+
+    if (!entryId && pendingAttachments.length > 0) {
+      const saved = await handleSave();
+      if (!saved) return;
+    }
+
+    setCircleInitialExcerpt(initialExcerpt);
     setCircleModalOpen(true);
   };
 
@@ -710,8 +699,9 @@ export function EntryEditor({
 
             <button
               type="button"
-              onClick={handleOpenCircleModal}
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)]"
+              disabled={saving}
+              onClick={() => void handleOpenCircleModal()}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)] disabled:opacity-50"
               title="把选中文字（或整篇）画个圈圈记下来"
             >
               <CircleDashed className="h-3 w-3" />

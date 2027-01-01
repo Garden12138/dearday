@@ -52,21 +52,24 @@ export function AddToCircleModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const entryAttIdsKey = entryAttachments.map((a) => a.id).join(",");
+
   useEffect(() => {
     if (!open) return;
     setExcerpt(initialExcerpt);
     setTitle(initialTitle);
     setTag(initialTag);
     setDateStr(happenedDate);
-    setSelectedAttIds(entryAttachments.map((a) => a.id));
     setSelectedPersonIds(initialPersonIds);
     setError(null);
     setSaving(false);
 
+    let cancelled = false;
     Promise.all([
       window.dearday.circles.list("active").catch(() => []),
       window.dearday.people.list(false).catch(() => []),
     ]).then(([cList, pList]) => {
+      if (cancelled) return;
       setActiveCircles(cList);
       setPeopleList(pList);
       if (initialMatchedCircleId && cList.some((c) => c.id === initialMatchedCircleId)) {
@@ -77,6 +80,10 @@ export function AddToCircleModal({
         setTargetCircleId(cList[0]?.id || "");
       }
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     open,
     happenedDate,
@@ -85,6 +92,11 @@ export function AddToCircleModal({
     initialTag,
     initialMatchedCircleId,
   ]);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedAttIds(entryAttachments.map((a) => a.id));
+  }, [open, entryAttIdsKey]);
 
   if (!open) return null;
 
