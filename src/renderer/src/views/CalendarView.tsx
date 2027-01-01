@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Headphones, Star } from "lucide-react";
 import { formatDiaryDateCN, pad2 } from "@shared/date-utils";
 import { MOOD_META, type CalendarDayInfo, type MoodCategory } from "@shared/types";
+import { buildMediaUrl } from "../utils/shareCardCanvas";
 import { useDesktop } from "../context/DesktopContext";
 
 const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -253,9 +254,27 @@ export function CalendarView() {
               翻开那一夜 →
             </button>
           </div>
-          <p className="journal-prose mt-3 text-sm text-[var(--text-secondary)]">
-            {selectedDay.snippet}…
-          </p>
+          <div className="mt-3 flex items-start gap-4">
+            {selectedDay.coverImageRelPath && (
+              <img
+                src={buildMediaUrl(selectedDay.coverImageRelPath) || ""}
+                alt="当晚图片"
+                className="h-16 w-16 shrink-0 rounded-xl border border-[var(--border-hairline)] object-cover"
+              />
+            )}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {selectedDay.snippet && (
+                <p className="journal-prose text-sm text-[var(--text-secondary)]">
+                  {selectedDay.snippet}…
+                </p>
+              )}
+              {(selectedDay.attachmentCount ?? 0) > 0 && (
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  共 {selectedDay.attachmentCount} 个附件
+                </div>
+              )}
+            </div>
+          </div>
         </section>
       )}
     </div>

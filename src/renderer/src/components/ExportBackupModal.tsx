@@ -25,6 +25,7 @@ export function ExportBackupModal() {
   const { exportBackupOpen, closeExportBackup } = useDesktop();
   const [info, setInfo] = useState<BackupStorageInfo | null>(null);
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [includeAttachments, setIncludeAttachments] = useState(true);
   const [enablePassword, setEnablePassword] = useState(true);
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
@@ -44,6 +45,7 @@ export function ExportBackupModal() {
     setIncludeSecrets(false);
     setEnablePassword(true);
     setIncludeAudio(true);
+    setIncludeAttachments(true);
     window.dearday.backup
       .getInfo()
       .then(setInfo)
@@ -86,6 +88,7 @@ export function ExportBackupModal() {
     try {
       const res = await window.dearday.backup.chooseExportAndRun({
         includeAudio,
+        includeAttachments,
         password: enablePassword ? password : undefined,
         includeSecrets: enablePassword && includeSecrets,
       });
@@ -148,6 +151,9 @@ export function ExportBackupModal() {
                     {includeAudio
                       ? `、${result.stats?.audios ?? 0} 段录音`
                       : ""}
+                    {includeAttachments && (result.stats?.attachments ?? 0) > 0
+                      ? `、${result.stats?.attachments} 个图片与附件`
+                      : ""}
                   </span>
                 </div>
                 <p className="mt-1.5 truncate font-mono text-[11px] text-[var(--text-secondary)]">
@@ -201,6 +207,25 @@ export function ExportBackupModal() {
                     {info
                       ? `${info.audioFileCount} 段 · 约 ${formatBytes(
                           info.audioTotalBytes
+                        )}`
+                      : ""}
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-[var(--text-primary)]">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={includeAttachments}
+                      onChange={(e) => setIncludeAttachments(e.target.checked)}
+                      className="accent-[#D4A373]"
+                    />
+                    <span>包含日记图片与附件</span>
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {info
+                      ? `${info.attachmentFileCount ?? 0} 个 · 约 ${formatBytes(
+                          info.attachmentTotalBytes ?? 0
                         )}`
                       : ""}
                   </span>

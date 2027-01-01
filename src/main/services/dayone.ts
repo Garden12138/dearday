@@ -18,6 +18,11 @@ import {
   getWeekdayCN,
 } from "@shared/date-utils";
 import { entries, getDb, getSqlite, rawImports } from "../db";
+import {
+  attachPendingToEntry,
+  inferAttachmentMimeType,
+  savePendingAttachmentFromBuffer,
+} from "./attachments";
 import { getAllExistingLogicalDates, getEntryById } from "./entries";
 import { ensureDataDirs, getImportsBackupDir } from "./paths";
 import {
@@ -31,6 +36,7 @@ import type {
   EntryDTO,
   LocationInfo,
   MultiDayHint,
+  PendingAttachmentDTO,
   ScanMultiDayResult,
   SplitSegmentInput,
   WeatherInfo,
@@ -52,6 +58,16 @@ interface DayOneRawLocation {
   longitude?: number;
 }
 
+interface DayOneRawMediaItem {
+  identifier?: string;
+  md5?: string;
+  type?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  filename?: string;
+}
+
 export interface DayOneRawEntry {
   uuid?: string;
   creationDate: string;
@@ -61,6 +77,9 @@ export interface DayOneRawEntry {
   tags?: string[];
   weather?: DayOneRawWeather;
   location?: DayOneRawLocation;
+  photos?: DayOneRawMediaItem[];
+  videos?: DayOneRawMediaItem[];
+  audios?: DayOneRawMediaItem[];
 }
 
 export interface DayOneExportJson {
@@ -72,8 +91,12 @@ export function cleanDayOneText(raw: string): string {
   if (!raw) return "";
   return raw
     .replace(/\r\n/g, "\n")
+    // Strip meaningless Day One inline media placeholders (`![](dayone-moment://...)`)
+    .replace(/!\[[^\]]*\]\(dayone-moment:\/\/[^)]+\)/gi, "")
+    .replace(/\[[^\]]*\]\(dayone-moment:\/\/[^)]+\)/gi, "")
     .replace(/\\([.\-!()[\]#+*_`~>])/g, "$1")
     .replace(/\\\\/g, "\\")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
@@ -340,15 +363,187 @@ export async function extractDayOneJsonFromBuffer(
   return parseDayOneJsonText(jsonText);
 }
 
-export function importDayOneEntries(
+/**
+ * Extracts matching `photos/`, `videos/`, `audios/` entries from a Day One ZIP
+ * keyed by lowercase md5 stem. Never throws on missing/corrupt individual files.
+ */
+async function extractDayOneMediaMapFromZip(
+  filePath: string,
+  requests: Array<{ md5: string; extHint?: string; dateHint?: string; originalName: string; width?: number; height?: number; duration?: number }>
+): Promise<Map<string, PendingAttachmentDTO>> {
+  const result = new Map<string, PendingAttachmentDTO>();
+  if (!filePath || !filePath.toLowerCase().endsWith(".zip") || requests.length === 0) {
+    return result;
+  }
+  const reqByMd5 = new Map<string, (typeof requests)[number]>();
+  for (const r of requests) {
+    const key = r.md5.trim().toLowerCase();
+    if (key && !reqByMd5.has(key)) reqByMd5.set(key, r);
+  }
+  if (reqByMd5.size === 0) return result;
+
+  let zipfile: yauzl.ZipFile;
+  try {
+    zipfile = await openYauzlFromFile(filePath);
+  } catch {
+    return result;
+  }
+
+  return new Promise((resolve) => {
+    const readNext = () => {
+      try {
+        zipfile.readEntry();
+      } catch {
+        resolve(result);
+      }
+    };
+
+    zipfile.on("error", () => {
+      try {
+        zipfile.close();
+      } catch {
+        // ignore
+      }
+      resolve(result);
+    });
+
+    zipfile.on("end", () => {
+      try {
+        zipfile.close();
+      } catch {
+        // ignore
+      }
+      resolve(result);
+    });
+
+    zipfile.on("entry", (entry) => {
+      const name = entry.fileName || "";
+      const lower = name.toLowerCase();
+      if (
+        name.endsWith("/") ||
+        lower.startsWith("__macosx/") ||
+        path.basename(name).startsWith("._")
+      ) {
+        readNext();
+        return;
+      }
+
+      const isMediaFolder =
+        /(^|\/)(photos|videos|audios)\//i.test(lower);
+      if (!isMediaFolder) {
+        readNext();
+        return;
+      }
+
+      const stem = path.basename(name, path.extname(name)).toLowerCase();
+      const matched = reqByMd5.get(stem);
+      if (!matched || result.has(stem)) {
+        readNext();
+        return;
+      }
+
+      zipfile.openReadStream(entry, (err, stream) => {
+        if (err || !stream) {
+          readNext();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+        stream.on("error", () => readNext());
+        stream.on("end", () => {
+          try {
+            const buf = Buffer.concat(chunks);
+            const ext = path.extname(name) || matched.extHint || "";
+            const origName =
+              matched.originalName || path.basename(name) || `${stem}${ext}`;
+            const saved = savePendingAttachmentFromBuffer({
+              buffer: buf,
+              originalName: origName.endsWith(ext) ? origName : `${origName}${ext}`,
+              mimeType: inferAttachmentMimeType(name),
+              dateHint: matched.dateHint,
+            });
+            saved.width = matched.width ?? null;
+            saved.height = matched.height ?? null;
+            saved.durationSec =
+              typeof matched.duration === "number"
+                ? Math.round(matched.duration)
+                : null;
+            result.set(stem, saved);
+          } catch {
+            // Quietly skip oversized or invalid individual media file
+          }
+          readNext();
+        });
+      });
+    });
+
+    zipfile.readEntry();
+  });
+}
+
+function collectMediaItemsFromRaw(raw: DayOneRawEntry): Array<{
+  md5: string;
+  extHint: string;
+  originalName: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+}> {
+  const out: Array<{
+    md5: string;
+    extHint: string;
+    originalName: string;
+    width?: number;
+    height?: number;
+    duration?: number;
+  }> = [];
+
+  for (const p of raw.photos || []) {
+    if (!p?.md5) continue;
+    const ext = p.type ? `.${String(p.type).replace(/^\./, "").toLowerCase()}` : ".jpg";
+    out.push({
+      md5: String(p.md5).toLowerCase(),
+      extHint: ext,
+      originalName: p.filename || `photo-${p.md5.slice(0, 8)}${ext}`,
+      width: typeof p.width === "number" ? Math.round(p.width) : undefined,
+      height: typeof p.height === "number" ? Math.round(p.height) : undefined,
+    });
+  }
+  for (const v of raw.videos || []) {
+    if (!v?.md5) continue;
+    const ext = v.type ? `.${String(v.type).replace(/^\./, "").toLowerCase()}` : ".mp4";
+    out.push({
+      md5: String(v.md5).toLowerCase(),
+      extHint: ext,
+      originalName: v.filename || `video-${v.md5.slice(0, 8)}${ext}`,
+      width: typeof v.width === "number" ? Math.round(v.width) : undefined,
+      height: typeof v.height === "number" ? Math.round(v.height) : undefined,
+      duration: typeof v.duration === "number" ? v.duration : undefined,
+    });
+  }
+  for (const a of raw.audios || []) {
+    if (!a?.md5) continue;
+    const ext = a.type ? `.${String(a.type).replace(/^\./, "").toLowerCase()}` : ".m4a";
+    out.push({
+      md5: String(a.md5).toLowerCase(),
+      extHint: ext,
+      originalName: a.filename || `audio-${a.md5.slice(0, 8)}${ext}`,
+      duration: typeof a.duration === "number" ? a.duration : undefined,
+    });
+  }
+  return out;
+}
+
+export async function importDayOneEntries(
   parsed: DayOneExportJson,
   rawJsonText: string,
   options?: {
     cutoffMode?: DayOneCutoffMode;
     cutoffHour?: number;
     sourceFilename?: string;
+    sourceZipPath?: string;
   }
-): DayOneImportResult {
+): Promise<DayOneImportResult> {
   ensureDataDirs();
   const cutoffMode: DayOneCutoffMode = options?.cutoffMode || "smart_cutoff";
   const cutoffHour = options?.cutoffHour ?? getDayCutoffHour();
@@ -369,11 +564,13 @@ export function importDayOneEntries(
   const prepared = parsed.entries
     .map((raw) => {
       const text = cleanDayOneText(raw.text || "");
-      if (!text) return null;
+      const mediaRefs = collectMediaItemsFromRaw(raw);
+      // Allow pure-media Day One entries (no text, but has photos/videos/audios)
+      if (!text && mediaRefs.length === 0) return null;
       const tz = raw.timeZone || "Asia/Shanghai";
       const creationDate = raw.creationDate || new Date().toISOString();
       const parts = getLocalPartsInTimeZone(creationDate, tz);
-      return { raw, text, tz, creationDate, parts };
+      return { raw, text, mediaRefs, tz, creationDate, parts };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
@@ -440,6 +637,36 @@ export function importDayOneEntries(
   let importedCount = 0;
   let skippedDuplicates = 0;
   const importedEntryIds: string[] = [];
+  const entryMediaToBind: Array<{
+    entryId: string;
+    md5List: string[];
+  }> = [];
+
+  // Extract media from ZIP beforehand (async) for non-duplicate entries
+  const mediaRequests: Array<{
+    md5: string;
+    extHint?: string;
+    dateHint?: string;
+    originalName: string;
+    width?: number;
+    height?: number;
+    duration?: number;
+  }> = [];
+  if (options?.sourceZipPath) {
+    for (const item of resolved) {
+      const extUuid = item.raw.uuid?.trim() || null;
+      if (extUuid && existingUuids.has(extUuid)) continue;
+      for (const ref of item.mediaRefs) {
+        mediaRequests.push({
+          ...ref,
+          dateHint: item.logicalDate,
+        });
+      }
+    }
+  }
+  const extractedMediaMap = options?.sourceZipPath
+    ? await extractDayOneMediaMapFromZip(options.sourceZipPath, mediaRequests)
+    : new Map<string, PendingAttachmentDTO>();
 
   const tx = sqlite.transaction(() => {
     for (const item of resolved) {
@@ -485,10 +712,33 @@ export function importDayOneEntries(
       if (extUuid) existingUuids.add(extUuid);
       importedEntryIds.push(entryId);
       importedCount += 1;
+
+      if (item.mediaRefs.length > 0 && extractedMediaMap.size > 0) {
+        entryMediaToBind.push({
+          entryId,
+          md5List: item.mediaRefs.map((r) => r.md5),
+        });
+      }
     }
   });
 
   tx();
+
+  // Bind extracted media attachments to each newly created entry
+  for (const bind of entryMediaToBind) {
+    const pendingList: PendingAttachmentDTO[] = [];
+    for (const md5 of bind.md5List) {
+      const found = extractedMediaMap.get(md5);
+      if (found) pendingList.push(found);
+    }
+    if (pendingList.length > 0) {
+      try {
+        attachPendingToEntry(bind.entryId, pendingList);
+      } catch {
+        // ignore attachment bind failure on individual entry
+      }
+    }
+  }
 
   const allDatesAfter = getAllExistingLogicalDates();
   let calendarGapCount = 0;
@@ -907,6 +1157,21 @@ export async function splitEntryTransaction(
           `UPDATE raw_imports SET split_status = 'manually_split' WHERE id = ?`
         )
         .run(original.rawImportId);
+    }
+
+    // Reassign attachments across split segments when specified (unassigned stay with segment 0)
+    const moveAttStmt = sqlite.prepare(
+      `UPDATE entry_attachments SET entry_id = ?, sort_order = ? WHERE id = ? AND entry_id = ?`
+    );
+    const assigned = new Set<string>();
+    for (let i = 1; i < segments.length; i++) {
+      const ids = segments[i].attachmentIds || [];
+      let order = 0;
+      for (const attId of ids) {
+        if (assigned.has(attId)) continue;
+        assigned.add(attId);
+        moveAttStmt.run(createdIds[i], order++, attId, original.id);
+      }
     }
   });
 

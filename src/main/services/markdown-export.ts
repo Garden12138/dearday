@@ -2,11 +2,15 @@ import fs from "fs";
 import path from "path";
 import { desc } from "drizzle-orm";
 import { entries, getDb } from "../db";
+import { getAttachmentsByEntryIds } from "./attachments";
 import { rowToEntryDTO } from "./entries";
-import { ensureDataDirs, getExportsMarkdownDir } from "./paths";
-import type { EntryDTO } from "@shared/types";
+import { ensureDataDirs, getExportsMarkdownDir, resolveSafeMediaPath } from "./paths";
+import type { EntryAttachmentDTO, EntryDTO } from "@shared/types";
 
-function formatEntryAsMarkdown(entry: EntryDTO): string {
+function formatEntryAsMarkdown(
+  entry: EntryDTO,
+  exportedAttachments: Array<{ att: EntryAttachmentDTO; relativeLink: string }>
+): string {
   const lines: string[] = ["---"];
   lines.push(`date: ${entry.logicalDate}`);
   lines.push(`recorded_at: ${entry.recordedAt}`);
@@ -33,7 +37,23 @@ function formatEntryAsMarkdown(entry: EntryDTO): string {
     lines.push(`# ${entry.title}`, "");
   }
 
-  lines.push(entry.content.trim(), "");
+  if (entry.content.trim()) {
+    lines.push(entry.content.trim(), "");
+  }
+
+  if (exportedAttachments.length > 0) {
+    lines.push("## 附件", "");
+    for (const { att, relativeLink } of exportedAttachments) {
+      const safeLabel = att.originalName.replace(/[[\]]/g, "");
+      if (att.kind === "image") {
+        lines.push(`![${safeLabel}](${relativeLink})`);
+      } else {
+        lines.push(`- [${safeLabel}](${relativeLink})`);
+      }
+    }
+    lines.push("");
+  }
+
   return lines.join("\n");
 }
 
@@ -56,8 +76,12 @@ export function exportAllToMarkdown(customTargetDir?: string): {
     .orderBy(desc(entries.logicalDate), desc(entries.createdAt))
     .all();
 
-  const allEntries = rows.map((r) => rowToEntryDTO(r));
+  const attMap = getAttachmentsByEntryIds(rows.map((r) => r.id));
+  const allEntries = rows.map((r) =>
+    rowToEntryDTO(r, { attachments: attMap.get(r.id) ?? [] })
+  );
   const dateCounters = new Map<string, number>();
+  const exportAttDir = path.join(exportDir, "attachments");
 
   for (const entry of allEntries) {
     const year = entry.logicalDate.slice(0, 4) || "unknown";
@@ -73,9 +97,33 @@ export function exportAllToMarkdown(customTargetDir?: string): {
       fs.mkdirSync(yearDir, { recursive: true });
     }
 
+    const exportedAttachments: Array<{
+      att: EntryAttachmentDTO;
+      relativeLink: string;
+    }> = [];
+
+    if (entry.attachments?.length) {
+      if (!fs.existsSync(exportAttDir)) {
+        fs.mkdirSync(exportAttDir, { recursive: true });
+      }
+      for (const att of entry.attachments) {
+        const srcAbs = resolveSafeMediaPath(att.relPath);
+        if (!srcAbs || !fs.existsSync(srcAbs)) continue;
+        const baseName = path.basename(srcAbs);
+        const destAbs = path.join(exportAttDir, baseName);
+        if (!fs.existsSync(destAbs)) {
+          fs.copyFileSync(srcAbs, destAbs);
+        }
+        exportedAttachments.push({
+          att,
+          relativeLink: `../attachments/${encodeURIComponent(baseName)}`,
+        });
+      }
+    }
+
     fs.writeFileSync(
       path.join(yearDir, filename),
-      formatEntryAsMarkdown(entry),
+      formatEntryAsMarkdown(entry, exportedAttachments),
       "utf8"
     );
   }

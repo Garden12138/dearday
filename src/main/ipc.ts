@@ -18,11 +18,14 @@ import type {
   AiProviderPatchInput,
   AiRoutingConfig,
   BackupExportOptions,
+  CircleStatus,
+  CircleTag,
   CreateEntryInput,
   DayOneCutoffMode,
   DesktopRuntimeInfo,
   ListEntriesFilter,
   LocationInfo,
+  PendingAttachmentDTO,
   RestoreMode,
   SettingsPatchInput,
   SplitSegmentInput,
@@ -31,6 +34,28 @@ import type {
   UpdateEntryInput,
 } from "@shared/types";
 import { closeDb } from "./db";
+import {
+  attachPendingToEntry,
+  discardPendingAttachment,
+  removeAttachment,
+  savePendingAttachmentFromBuffer,
+  savePendingAttachmentFromPath,
+} from "./services/attachments";
+import {
+  addCircleItem,
+  createCircle,
+  deleteCircle,
+  dismissCircleSuggestion,
+  generateCircleAdvice,
+  getCircleDetail,
+  listCircles,
+  listCirclesForPerson,
+  listCircleSuggestions,
+  removeCircleItem,
+  scanEntriesForCircles,
+  setCircleStatus,
+  updateCircle,
+} from "./services/circles";
 import {
   buildDefaultBackupFileName,
   exportBackupPackage,
@@ -469,9 +494,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       const filePath = picked.filePaths[0];
       const { parsed, rawJsonText, filename } =
         await extractDayOneJsonFromFilePath(filePath);
-      const result = importDayOneEntries(parsed, rawJsonText, {
+      const result = await importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
+        sourceZipPath: filePath,
       });
       ctx.notifyEntriesChanged("dayone_import");
       return { canceled: false, result };
@@ -487,9 +513,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     ) => {
       const { parsed, rawJsonText, filename } =
         await extractDayOneJsonFromFilePath(filePath);
-      const result = importDayOneEntries(parsed, rawJsonText, {
+      const result = await importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
+        sourceZipPath: filePath,
       });
       ctx.notifyEntriesChanged("dayone_import");
       return result;
@@ -505,7 +532,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       );
       const { parsed, rawJsonText, filename } =
         await extractDayOneJsonFromFilePath(fixturePath);
-      const result = importDayOneEntries(parsed, rawJsonText, {
+      const result = await importDayOneEntries(parsed, rawJsonText, {
         cutoffMode,
         sourceFilename: filename,
       });
@@ -1184,4 +1211,203 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       };
     }
   );
+
+  /* ---------------- Entry Attachments ---------------- */
+  ipcMain.handle("attachments:pickFiles", async () => {
+    const win = ctx.getMainWindow();
+    const opts: Electron.OpenDialogOptions = {
+      title: "选择要添加的图片、视频、音频或文件",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        {
+          name: "常见媒体与文档",
+          extensions: [
+            "jpg",
+            "jpeg",
+            "png",
+            "webp",
+            "gif",
+            "heic",
+            "heif",
+            "mp4",
+            "m4v",
+            "mov",
+            "webm",
+            "mp3",
+            "m4a",
+            "wav",
+            "aac",
+            "ogg",
+            "pdf",
+          ],
+        },
+        { name: "所有文件", extensions: ["*"] },
+      ],
+    };
+    const picked = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { canceled: true, items: [] };
+    }
+    const items: PendingAttachmentDTO[] = [];
+    const skipped: string[] = [];
+    for (const fp of picked.filePaths) {
+      try {
+        items.push(savePendingAttachmentFromPath(fp));
+      } catch (e) {
+        skipped.push(
+          `${path.basename(fp)}：${e instanceof Error ? e.message : "添加失败"}`
+        );
+      }
+    }
+    return { canceled: false, items, skipped };
+  });
+
+  ipcMain.handle("attachments:saveFromFilePath", (_e, filePath: string) => {
+    return savePendingAttachmentFromPath(filePath);
+  });
+
+  ipcMain.handle(
+    "attachments:saveFromBuffer",
+    (
+      _e,
+      payload: { bytes: Uint8Array; originalName: string; mimeType: string }
+    ) => {
+      return savePendingAttachmentFromBuffer({
+        buffer: Buffer.from(payload.bytes),
+        originalName: payload.originalName,
+        mimeType: payload.mimeType,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "attachments:addToEntry",
+    (_e, entryId: string, pending: PendingAttachmentDTO[]) => {
+      const updated = attachPendingToEntry(entryId, pending);
+      ctx.notifyEntriesChanged("attachment_added", entryId);
+      return updated;
+    }
+  );
+
+  ipcMain.handle("attachments:remove", (_e, attachmentId: string) => {
+    const ok = removeAttachment(attachmentId);
+    if (ok) ctx.notifyEntriesChanged("attachment_removed");
+    return ok;
+  });
+
+  ipcMain.handle("attachments:discardPending", (_e, relPath: string) => {
+    return discardPendingAttachment(relPath);
+  });
+
+  ipcMain.handle("attachments:openExternal", async (_e, relPath: string) => {
+    const abs = resolveSafeMediaPath(relPath);
+    if (!abs || !fs.existsSync(abs)) {
+      return { ok: false, error: "文件不存在或已被移动" };
+    }
+    const errStr = await shell.openPath(abs);
+    if (errStr) return { ok: false, error: errStr };
+    return { ok: true };
+  });
+
+  ipcMain.handle("attachments:revealInFinder", (_e, relPath: string) => {
+    const abs = resolveSafeMediaPath(relPath);
+    if (!abs || !fs.existsSync(abs)) return false;
+    shell.showItemInFolder(abs);
+    return true;
+  });
+
+  /* ---------------- Draw a Circle (V1.6) ---------------- */
+  ipcMain.handle("circles:list", (_e, status: CircleStatus | "all" = "all") => {
+    return listCircles(status);
+  });
+
+  ipcMain.handle("circles:getDetail", (_e, circleId: string) => {
+    return getCircleDetail(circleId);
+  });
+
+  ipcMain.handle("circles:listForPerson", (_e, personId: string) => {
+    return listCirclesForPerson(personId);
+  });
+
+  ipcMain.handle(
+    "circles:create",
+    (
+      _e,
+      input: Parameters<typeof createCircle>[0]
+    ) => {
+      const detail = createCircle(input);
+      ctx.notifyEntriesChanged("circle_created");
+      return detail;
+    }
+  );
+
+  ipcMain.handle(
+    "circles:update",
+    (
+      _e,
+      circleId: string,
+      patch: Parameters<typeof updateCircle>[1]
+    ) => {
+      const detail = updateCircle(circleId, patch);
+      ctx.notifyEntriesChanged("circle_updated");
+      return detail;
+    }
+  );
+
+  ipcMain.handle(
+    "circles:setStatus",
+    (_e, circleId: string, status: CircleStatus, closedNote?: string | null) => {
+      const detail = setCircleStatus(circleId, status, closedNote);
+      ctx.notifyEntriesChanged("circle_status_changed");
+      return detail;
+    }
+  );
+
+  ipcMain.handle("circles:delete", (_e, circleId: string) => {
+    const ok = deleteCircle(circleId);
+    if (ok) ctx.notifyEntriesChanged("circle_deleted");
+    return ok;
+  });
+
+  ipcMain.handle(
+    "circles:addItem",
+    (_e, circleId: string, input: Parameters<typeof addCircleItem>[1]) => {
+      const detail = addCircleItem(circleId, input);
+      ctx.notifyEntriesChanged("circle_item_added");
+      return detail;
+    }
+  );
+
+  ipcMain.handle("circles:removeItem", (_e, itemId: string) => {
+    const ok = removeCircleItem(itemId);
+    if (ok) ctx.notifyEntriesChanged("circle_item_removed");
+    return ok;
+  });
+
+  ipcMain.handle("circles:generateAdvice", async (_e, circleId: string) => {
+    const detail = await generateCircleAdvice(circleId);
+    ctx.notifyEntriesChanged("circle_advice_generated");
+    return detail;
+  });
+
+  ipcMain.handle(
+    "circles:scanEntries",
+    async (_e, options?: { scope?: "recent30" | "all" }) => {
+      const res = await scanEntriesForCircles(options);
+      ctx.notifyEntriesChanged("circle_scan_done");
+      return res;
+    }
+  );
+
+  ipcMain.handle("circles:listSuggestions", () => {
+    return listCircleSuggestions();
+  });
+
+  ipcMain.handle("circles:dismissSuggestion", (_e, entryId: string) => {
+    const ok = dismissCircleSuggestion(entryId);
+    if (ok) ctx.notifyEntriesChanged("circle_suggestion_dismissed");
+    return ok;
+  });
 }

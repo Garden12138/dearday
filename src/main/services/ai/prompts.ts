@@ -624,3 +624,128 @@ ${digestsText || "（暂无月度提炼）"}
 【候选日记】
 ${candidatesText}`;
 }
+
+/* ============================================================================
+ * V1.6 Draw-a-Circle Prompts (Section 9 & 10 of 03-AI-PROMPTS.md)
+ * ========================================================================== */
+
+export const CIRCLE_SCAN_SYSTEM_PROMPT = `你是一位懂人情世故、细腻克制的私人日记整理助手。作者在日记本里有一个有趣的小模块叫「画个圈圈」，用来记下那些让自己受委屈、被冒犯、吃亏、被甩锅、或者还在扯皮跟进中的糟心事，方便以后把跨天的经过串起来，心里有数。
+
+请阅读这篇日记，判断里面是否包含值得作者「画个圈圈」的具体事件。
+
+### 判断准则（宁缺毋滥）：
+1. 值得推荐（worth_circling: true）的情况：
+   - 明确记录了被冒犯、被不公平对待、失信、甩锅、受委屈的具体人或事；
+   - 明确记录了消费/退货/工作/钱款/租房等还在扯皮或尚未解决的纠纷；
+   - 明显是作者当前「记着呢」的某个已有圈圈的新进展。
+2. 不推荐（worth_circling: false）的情况：
+   - 普通日常流水、单纯累了困了、轻微的天气吐槽或没有具体对象的情绪低落；
+   - 只是提到电影、新闻、别人的八卦或梦境。
+3. 语气轻松自然，不要用“证据”“维权”“法律风险”这类沉重公文词。`;
+
+export const CIRCLE_SCAN_JSON_HINT = `请严格只输出一个合法 JSON 对象：
+{
+  "worth_circling": true 或 false,
+  "reason": "25字以内简短说明为什么值得记一下（不推荐则留空）",
+  "suggested_title": "6～14字轻松自然的圈圈标题，如 台灯退货一直没退款",
+  "suggested_tag": "委屈 | 扯皮 | 吐槽 | 边界 | 其他 之一",
+  "matched_circle_id": null 或 "已有圈圈的id",
+  "excerpt": "从日记中摘出最核心的一两句原话（不超过120字）"
+}`;
+
+export const CIRCLE_SCAN_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    worth_circling: { type: Type.BOOLEAN },
+    reason: { type: Type.STRING },
+    suggested_title: { type: Type.STRING },
+    suggested_tag: {
+      type: Type.STRING,
+      enum: ["委屈", "扯皮", "吐槽", "边界", "其他"],
+    },
+    matched_circle_id: { type: Type.STRING, nullable: true },
+    excerpt: { type: Type.STRING },
+  },
+  required: [
+    "worth_circling",
+    "reason",
+    "suggested_title",
+    "suggested_tag",
+    "excerpt",
+  ],
+};
+
+export function buildCircleScanUserPrompt(params: {
+  activeCircles: Array<{ id: string; title: string; tag?: string | null }>;
+  logicalDate: string;
+  content: string;
+}): string {
+  const circlesText =
+    params.activeCircles.length > 0
+      ? params.activeCircles
+          .map((c) => `- id=${c.id}｜《${c.title}》${c.tag ? `（${c.tag}）` : ""}`)
+          .join("\n")
+      : "（目前还没有「记着呢」的圈圈）";
+  return `【当前「记着呢」的已有圈圈列表（若相关可推荐追加）】
+${circlesText}
+
+【日记（${params.logicalDate}）】
+${params.content.trim().slice(0, 1200)}`;
+}
+
+export const CIRCLE_ADVICE_SYSTEM_PROMPT = `你是作者深夜信任的一位清醒老友。作者把一件跨了好几天的糟心事（或一直在意的事）记进了自己的「画个圈圈」小本本里，现在想听听你的看法。
+
+请根据按时间排列的经过（以及附带的聊天截图等材料，如有），用自然、克制、真诚、不说教的口吻，帮作者理清思路并给出建议。
+
+### 输出准则：
+1. 【先站在一起，再保持清醒】：先理解作者的委屈或不爽，不居高临下说教，也不要盲目煽动愤怒或把小事上纲上线。
+2. 【尊重事实】：只基于作者提供的记录和截图梳理，绝不编造没发生过的细节；如果关键信息有缺口（比如没留书面确认），顺口温和提醒一句即可。
+3. 【去公文味】：禁止使用官腔、鸡汤套话（如“退一步海阔天空”“一切都会好起来的”），也不堆砌生硬法条；如涉及消费、租房或职场纠纷，给出普通人立刻能照做的留痕或沟通动作即可。
+4. 【实用精炼】：整份卡片读完不超过 1 分钟，重点清晰。`;
+
+export const CIRCLE_ADVICE_JSON_HINT = `请严格只输出一个合法 JSON 对象：
+{
+  "recap": "3～4句话把跨天的来龙去脉理顺，客观清晰",
+  "key_points": ["2～4条关键观察"],
+  "emotional_advice": "2～3句温和清醒的情绪视角，帮作者决定值不值得继续内耗",
+  "action_advice": ["2～3条具体、立刻可执行的实用建议"]
+}`;
+
+export const CIRCLE_ADVICE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    recap: { type: Type.STRING },
+    key_points: { type: Type.ARRAY, items: { type: Type.STRING } },
+    emotional_advice: { type: Type.STRING },
+    action_advice: { type: Type.ARRAY, items: { type: Type.STRING } },
+  },
+  required: ["recap", "key_points", "emotional_advice", "action_advice"],
+};
+
+export function buildCircleAdviceUserPrompt(params: {
+  title: string;
+  status: "active" | "closed";
+  peopleNames: string[];
+  items: Array<{
+    happenedDate: string;
+    excerpt: string;
+    attachmentCount: number;
+  }>;
+}): string {
+  const timelineText = params.items
+    .map(
+      (it) =>
+        `- ${it.happenedDate}：${it.excerpt}${
+          it.attachmentCount > 0 ? `（附 ${it.attachmentCount} 个附件）` : ""
+        }`
+    )
+    .join("\n");
+  return `【圈圈标题】：${params.title}
+【当前状态】：${params.status === "closed" ? "已翻篇" : "记着呢"}
+【涉及人物】：${params.peopleNames.length > 0 ? params.peopleNames.join("、") : "暂无关联人物"}
+
+【按时间串联的经过】
+${timelineText}
+
+请按 JSON 结构输出「来龙去脉」「看清关键」「别太内耗」与「接下来可以这么做」。`;
+}

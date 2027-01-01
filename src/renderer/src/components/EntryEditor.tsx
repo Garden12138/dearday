@@ -4,9 +4,11 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CircleDashed,
   Headphones,
   Loader2,
   MapPin,
+  Paperclip,
   Plus,
   Save,
   Star,
@@ -15,12 +17,20 @@ import {
 } from "lucide-react";
 import { formatDiaryDateCN } from "@shared/date-utils";
 import type {
+  EntryAttachmentDTO,
   EntryDTO,
   LocationInfo,
   MentionSentiment,
   MoodCategory,
+  PendingAttachmentDTO,
   WeatherInfo,
 } from "@shared/types";
+import {
+  AttachmentStrip,
+  normalizeAttachments,
+  type UnifiedAttachmentItem,
+} from "./AttachmentStrip";
+import { AddToCircleModal } from "./AddToCircleModal";
 import { MoodPicker } from "./MoodPicker";
 import { WeatherBadge } from "./WeatherBadge";
 
@@ -114,7 +124,42 @@ export function EntryEditor({
   const [pendingPeople, setPendingPeople] = useState<
     EntryDraft["mentionedPeople"]
   >(undefined);
+  const [savedAttachments, setSavedAttachments] = useState<
+    EntryAttachmentDTO[]
+  >(initialEntry?.attachments || []);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    PendingAttachmentDTO[]
+  >([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [circleModalOpen, setCircleModalOpen] = useState(false);
+  const [circleInitialExcerpt, setCircleInitialExcerpt] = useState("");
+  const dragDepthRef = useRef(0);
+  const pendingRef = useRef<PendingAttachmentDTO[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    pendingRef.current = pendingAttachments;
+  }, [pendingAttachments]);
+
+  // Clean up any unsaved pending attachment files if user leaves before saving
+  useEffect(() => {
+    const handleOpenCircleModal = () => {
+    const el = textareaRef.current;
+    let selected = "";
+    if (el && el.selectionStart !== el.selectionEnd) {
+      selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    }
+    setCircleInitialExcerpt(selected || content.trim());
+    setCircleModalOpen(true);
+  };
+
+  return () => {
+      for (const p of pendingRef.current) {
+        void window.dearday.attachments.discardPending(p.relPath);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setEntryId(initialEntry?.id);
@@ -131,6 +176,9 @@ export function EntryEditor({
     setLocation(initialEntry?.location || defaultLocation);
     setTags(initialEntry?.tags || []);
     setIsStarred(initialEntry?.isStarred || false);
+    setSavedAttachments(initialEntry?.attachments || []);
+    setPendingAttachments([]);
+    pendingRef.current = [];
     setSaveMessage(null);
     setError(null);
   }, [initialEntry?.id, initialEntry?.updatedAt, logicalDate]);
@@ -187,10 +235,141 @@ export function EntryEditor({
     el.style.height = `${Math.max(el.scrollHeight, 320)}px`;
   }, [content]);
 
+  const attachIncomingPending = useCallback(
+    async (items: PendingAttachmentDTO[]) => {
+      if (items.length === 0) return;
+      if (entryId) {
+        const updated = await window.dearday.attachments.addToEntry(
+          entryId,
+          items
+        );
+        setSavedAttachments(updated);
+      } else {
+        setPendingAttachments((prev) => [...prev, ...items]);
+      }
+    },
+    [entryId]
+  );
+
+  const handlePickAttachments = async () => {
+    setError(null);
+    setUploadingAttachment(true);
+    try {
+      const res = await window.dearday.attachments.pickFiles();
+      if (res.canceled) return;
+      if (res.items.length > 0) {
+        await attachIncomingPending(res.items);
+      }
+      if (res.skipped?.length) {
+        setError(`部分文件未添加：${res.skipped[0]}`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "添加附件失败");
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
+  const handleRemoveAttachment = async (item: UnifiedAttachmentItem) => {
+    try {
+      if (item.isPending) {
+        setPendingAttachments((prev) => prev.filter((p) => p.tempId !== item.id));
+        await window.dearday.attachments.discardPending(item.relPath);
+      } else {
+        const ok = await window.dearday.attachments.remove(item.id);
+        if (ok) {
+          setSavedAttachments((prev) => prev.filter((a) => a.id !== item.id));
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "移除附件失败");
+    }
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith("image/"));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+
+    setError(null);
+    setUploadingAttachment(true);
+    try {
+      const now = new Date();
+      const hhmmss = `${String(now.getHours()).padStart(2, "0")}${String(
+        now.getMinutes()
+      ).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+      const ext = file.type.includes("jpeg")
+        ? ".jpg"
+        : file.type.includes("webp")
+          ? ".webp"
+          : ".png";
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const saved = await window.dearday.attachments.saveFromBuffer({
+        bytes,
+        originalName: `截图-${hhmmss}${ext}`,
+        mimeType: file.type || "image/png",
+      });
+      await attachIncomingPending([saved]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "粘贴图片失败");
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
+  const handleDropFiles = async (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+
+    setError(null);
+    setUploadingAttachment(true);
+    try {
+      const added: PendingAttachmentDTO[] = [];
+      for (const file of files) {
+        const filePath = window.dearday.getPathForFile(file);
+        if (filePath) {
+          const item = await window.dearday.attachments.saveFromFilePath(filePath);
+          added.push(item);
+        } else {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const item = await window.dearday.attachments.saveFromBuffer({
+            bytes,
+            originalName: file.name || "附件",
+            mimeType: file.type || "application/octet-stream",
+          });
+          added.push(item);
+        }
+      }
+      if (added.length > 0) {
+        await attachIncomingPending(added);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "拖入文件添加失败");
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
+  const allAttachmentItems = normalizeAttachments(
+    savedAttachments,
+    pendingAttachments
+  );
+
   const handleSave = useCallback(
     async (overrides?: Partial<{ isStarred: boolean }>) => {
-      if (!content.trim()) {
-        setError("先写下或录下几句话再保存吧");
+      const hasContent = Boolean(content.trim());
+      const hasAnyAttachment =
+        savedAttachments.length > 0 || pendingAttachments.length > 0;
+      if (!hasContent && !hasAnyAttachment) {
+        setError("先写下几句话，或贴一张图片/附件再保存吧");
         return;
       }
       setSaving(true);
@@ -214,6 +393,9 @@ export function EntryEditor({
           isStarred: nextStarred,
           source: audioRelPath ? ("voice" as const) : source,
           ...(pendingPeople?.length ? { mentionedPeople: pendingPeople } : {}),
+          ...(!entryId && pendingAttachments.length > 0
+            ? { pendingAttachments }
+            : {}),
         };
 
         const saved = entryId
@@ -224,6 +406,11 @@ export function EntryEditor({
 
         setEntryId(saved.id);
         setPendingPeople(undefined);
+        pendingRef.current = [];
+        setPendingAttachments([]);
+        if (saved.attachments) {
+          setSavedAttachments(saved.attachments);
+        }
         setSaveMessage("已保存");
         setTimeout(() => setSaveMessage(null), 2600);
         onSaved?.(saved);
@@ -244,8 +431,10 @@ export function EntryEditor({
       moodCategory,
       moodLabel,
       onSaved,
+      pendingAttachments,
       pendingPeople,
       rawTranscript,
+      savedAttachments.length,
       showTitle,
       source,
       tags,
@@ -262,7 +451,17 @@ export function EntryEditor({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const handleOpenCircleModal = () => {
+    const el = textareaRef.current;
+    let selected = "";
+    if (el && el.selectionStart !== el.selectionEnd) {
+      selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    }
+    setCircleInitialExcerpt(selected || content.trim());
+    setCircleModalOpen(true);
+  };
+
+  return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleSave]);
 
   const addTag = () => {
@@ -288,9 +487,44 @@ export function EntryEditor({
         .join("/")}`
     : null;
 
+  const handleOpenCircleModal = () => {
+    const el = textareaRef.current;
+    let selected = "";
+    if (el && el.selectionStart !== el.selectionEnd) {
+      selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    }
+    setCircleInitialExcerpt(selected || content.trim());
+    setCircleModalOpen(true);
+  };
+
   return (
     <div className="mx-auto w-full max-w-[760px]">
-      <article className="journal-paper relative rounded-2xl px-6 py-7 sm:px-10 sm:py-9">
+      <article
+        onDragEnter={(e) => {
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setIsDragOver(true);
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) setIsDragOver(false);
+        }}
+        onDrop={(e) => void handleDropFiles(e)}
+        className={`journal-paper relative rounded-2xl px-6 py-7 transition-all sm:px-10 sm:py-9 ${
+          isDragOver ? "ring-2 ring-dashed ring-[var(--accent-amber)]/75" : ""
+        }`}
+      >
+        {isDragOver && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-[var(--accent-amber-soft)]/80 backdrop-blur-[1px]">
+            <div className="rounded-2xl border border-dashed border-[var(--accent-amber)] bg-[var(--bg-paper)]/95 px-6 py-3 text-sm font-medium text-[var(--accent-amber)] shadow-lg">
+              松手添加到这篇日记
+            </div>
+          </div>
+        )}
         {/* Top Metadata */}
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
           <div className="space-y-2">
@@ -439,14 +673,50 @@ export function EntryEditor({
           ref={textareaRef}
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder="夜深了，今天有什么想留在这页纸上的事……"
-          className="journal-prose min-h-[320px] w-full resize-none bg-transparent text-[16.5px] placeholder:text-[var(--text-muted)]/60 focus:outline-none sm:text-[17px]"
+          onPaste={(e) => void handlePaste(e)}
+          placeholder="夜深了，今天有什么想留在这页纸上的事……（支持拖入文件或 ⌘V 直接粘贴截图）"
+          className="journal-prose min-h-[260px] w-full resize-none bg-transparent text-[16.5px] placeholder:text-[var(--text-muted)]/60 focus:outline-none sm:text-[17px]"
           spellCheck={false}
         />
 
-        {/* Footer: Tags + Count + Save */}
+        {/* Attachments Strip (Images + Videos + Audio + PDFs) */}
+        {allAttachmentItems.length > 0 && (
+          <div className="mt-4 pt-3">
+            <AttachmentStrip
+              items={allAttachmentItems}
+              editable
+              onRemove={(item) => void handleRemoveAttachment(item)}
+            />
+          </div>
+        )}
+
+        {/* Footer: Tags + Add Attachment + Count + Save */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hairline)] pt-5">
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={uploadingAttachment}
+              onClick={() => void handlePickAttachments()}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)] disabled:opacity-50"
+              title="添加图片、视频、音频或 PDF 文件"
+            >
+              {uploadingAttachment ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Paperclip className="h-3 w-3" />
+              )}
+              <span>添加附件</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCircleModal}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)]"
+              title="把选中文字（或整篇）画个圈圈记下来"
+            >
+              <CircleDashed className="h-3 w-3" />
+              <span>画个圈圈</span>
+            </button>
             {tags.map((tag) => (
               <span
                 key={tag}
@@ -588,6 +858,19 @@ export function EntryEditor({
           </div>
         )}
       </article>
+
+      <AddToCircleModal
+        open={circleModalOpen}
+        entryId={entryId ?? null}
+        happenedDate={currentDate}
+        initialExcerpt={circleInitialExcerpt}
+        entryAttachments={savedAttachments}
+        onClose={() => setCircleModalOpen(false)}
+        onDone={(detail) => {
+          setSaveMessage(`已记入圈圈「${detail.circle.title}」`);
+          setTimeout(() => setSaveMessage(null), 2800);
+        }}
+      />
     </div>
   );
 }

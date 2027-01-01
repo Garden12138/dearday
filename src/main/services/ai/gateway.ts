@@ -608,62 +608,163 @@ export interface GenerateStructuredJsonOptions {
   jsonFormatHint: string;
   temperature?: number;
   overrideSlot?: AiModelSlot | null;
+  images?: Array<{ base64: string; mimeType: string }>;
 }
 
 export async function generateStructuredJson<T>(
   options: GenerateStructuredJsonOptions
-): Promise<{ data: T; slot: AiModelSlot }> {
+): Promise<{ data: T; slot: AiModelSlot; usedTextFallback?: boolean }> {
   const slot = resolveRequiredSlot(options.task, options.overrideSlot);
   const { apiKey, baseUrl, protocol } = getProviderCredentials(slot.providerId);
+  const imgs = (options.images || []).filter((i) => i && i.base64).slice(0, 4);
 
-  if (protocol === "gemini") {
-    const ai = createGeminiSdk(apiKey, baseUrl);
-    const res = await ai.models.generateContent({
-      model: slot.model,
-      contents: options.userPrompt,
-      config: {
-        systemInstruction: options.systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: options.geminiSchema,
-        temperature: options.temperature,
-      },
-    });
-    const text = res.text || "";
-    if (!text.trim()) {
-      throw new Error("模型未返回有效内容，请稍后重试。");
+  const runOnce = async (withImages: boolean): Promise<{ data: T; slot: AiModelSlot }> => {
+    const activeImgs = withImages ? imgs : [];
+
+    if (protocol === "gemini") {
+      const ai = createGeminiSdk(apiKey, baseUrl);
+      const contents =
+        activeImgs.length > 0
+          ? [
+              ...activeImgs.map((img) => ({
+                inlineData: { data: img.base64, mimeType: img.mimeType },
+              })),
+              { text: options.userPrompt },
+            ]
+          : options.userPrompt;
+      const res = await ai.models.generateContent({
+        model: slot.model,
+        contents,
+        config: {
+          systemInstruction: options.systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: options.geminiSchema,
+          temperature: options.temperature,
+        },
+      });
+      const text = res.text || "";
+      if (!text.trim()) {
+        throw new Error("模型未返回有效内容，请稍后重试。");
+      }
+      return { data: extractJsonFromText<T>(text), slot };
     }
-    return { data: extractJsonFromText<T>(text), slot };
-  }
 
-  const combinedSystem = `${options.systemInstruction}\n\n### 输出格式要求：\n${options.jsonFormatHint}`;
+    const combinedSystem = `${options.systemInstruction}\n\n### 输出格式要求：\n${options.jsonFormatHint}`;
 
-  if (protocol === "anthropic") {
-    const text = await callAnthropicMessages({
+    if (protocol === "anthropic") {
+      if (activeImgs.length > 0) {
+        const root = normalizeAnthropicBaseUrl(baseUrl);
+        const res = await fetch(`${root}/v1/messages`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: slot.model,
+            max_tokens: 4096,
+            system: combinedSystem,
+            temperature: options.temperature,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  ...activeImgs.map((img) => ({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: img.mimeType,
+                      data: img.base64,
+                    },
+                  })),
+                  { type: "text", text: options.userPrompt },
+                ],
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(90000),
+        });
+        if (!res.ok) {
+          throw friendlyHttpError(slot.providerId, res.status, await res.text());
+        }
+        const json = (await res.json()) as {
+          content?: Array<{ type?: string; text?: string }>;
+        };
+        const text = (json.content || [])
+          .filter((b) => b.type === "text" && typeof b.text === "string")
+          .map((b) => b.text)
+          .join("");
+        return { data: extractJsonFromText<T>(stripThinkTags(text)), slot };
+      }
+
+      const text = await callAnthropicMessages({
+        providerId: slot.providerId,
+        model: slot.model,
+        apiKey,
+        baseUrl,
+        systemInstruction: combinedSystem,
+        userPrompt: options.userPrompt,
+        temperature: options.temperature,
+      });
+      return { data: extractJsonFromText<T>(text), slot };
+    }
+
+    if (activeImgs.length > 0) {
+      const userContent = [
+        { type: "text", text: options.userPrompt },
+        ...activeImgs.map((img) => ({
+          type: "image_url",
+          image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+        })),
+      ];
+      const text = await callOpenAiCompatibleChat({
+        providerId: slot.providerId,
+        model: slot.model,
+        apiKey,
+        baseUrl,
+        messages: [
+          { role: "system", content: combinedSystem },
+          { role: "user", content: userContent as unknown as string },
+        ],
+        temperature: options.temperature,
+        jsonMode: true,
+      });
+      return { data: extractJsonFromText<T>(text), slot };
+    }
+
+    const text = await callOpenAiCompatibleChat({
       providerId: slot.providerId,
       model: slot.model,
       apiKey,
       baseUrl,
-      systemInstruction: combinedSystem,
-      userPrompt: options.userPrompt,
+      messages: [
+        { role: "system", content: combinedSystem },
+        { role: "user", content: options.userPrompt },
+      ],
       temperature: options.temperature,
+      jsonMode: true,
     });
+
     return { data: extractJsonFromText<T>(text), slot };
+  };
+
+  if (imgs.length > 0) {
+    try {
+      const ok = await runOnce(true);
+      return { ...ok, usedTextFallback: false };
+    } catch (err) {
+      // If network error, don't retry silently — surface friendly network message
+      if (isNetworkOrTimeoutError(err)) {
+        throw new Error(formatFriendlyNetworkError("AI 分析失败"));
+      }
+      // Graceful downgrade for text-only models that reject vision content
+      const fallback = await runOnce(false);
+      return { ...fallback, usedTextFallback: true };
+    }
   }
 
-  const text = await callOpenAiCompatibleChat({
-    providerId: slot.providerId,
-    model: slot.model,
-    apiKey,
-    baseUrl,
-    messages: [
-      { role: "system", content: combinedSystem },
-      { role: "user", content: options.userPrompt },
-    ],
-    temperature: options.temperature,
-    jsonMode: true,
-  });
-
-  return { data: extractJsonFromText<T>(text), slot };
+  return runOnce(false);
 }
 
 /* ============================================================================

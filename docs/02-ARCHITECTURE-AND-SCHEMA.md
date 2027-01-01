@@ -371,3 +371,11 @@ CREATE TABLE year_reviews (
 3. **年度汇总**：以「主力写作模型」调用第 8 节提示词，输入月度摘要 + 统计数字 + 候选，输出结构化 JSON。
 4. **逐字校验**：`highlights[].quote`、`quote.text`、`low_period.quote` 必须满足 `normalize(entry.content).includes(normalize(quote))`（`normalize` 去除全部空白），且 `entry_id` 必须属于候选集合；不通过的条目直接丢弃。
 5. 生成结束写入 `year_reviews`；已过去的年份置为 `final`，之后该年新增或拆分出的日记只触发「可重新生成」提示，不自动改写。
+
+
+---
+
+## 7. V1.5 / V1.6 增量架构索引（多媒体附件与「画个圈圈」）
+
+* **V1.5（Schema v7 → v8，多媒体附件）**：新增 `entry_attachments` 表，物理文件存 `~/.dearday/media/entries/YYYY-MM/`，直接复用主进程 `dearday-media://local/...` 分段流式协议与 `backup.ts` 的 sha256 备份去重机制。完整 DDL、MIME 补全与交互规范见 `07-V1.5-MULTIMEDIA-ATTACHMENTS.md`。
+* **V1.6（Schema v8 → v9，「画个圈圈」）**：新增 `circles`、`circle_items`、`circle_people` 三张表，以及 `entries.circle_scan_flag` / `circle_scan_hint_json` 扫描标记字段；所有 AI 筛选与建议均走现有统一 AI 网关（纯文本模型自动降级跳过图片不报错）。完整 DDL 与联动规范见 `08-V1.6-DRAW-A-CIRCLE.md`。

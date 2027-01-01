@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Headphones, MapPin, Search, Sparkles, Star, X } from "lucide-react";
+import { Headphones, MapPin, Paperclip, Search, Sparkles, Star, X } from "lucide-react";
 import { formatMonthHeadingCN, getWeekdayCN } from "@shared/date-utils";
 import { MOOD_META, type EntryDTO } from "@shared/types";
 import { WeatherBadge } from "../components/WeatherBadge";
+import { buildMediaUrl } from "../utils/shareCardCanvas";
 import { useDesktop } from "../context/DesktopContext";
 
 export function TimelineView({
@@ -255,10 +256,24 @@ export function TimelineView({
                   const moodMeta = entry.moodCategory
                     ? MOOD_META[entry.moodCategory]
                     : null;
-                  const excerpt =
-                    entry.content.length > 165
-                      ? `${entry.content.slice(0, 165).trim()}…`
-                      : entry.content;
+                  const atts = entry.attachments || [];
+                  const imageAtts = atts.filter((a) => a.kind === "image");
+                  const nonImageCount = atts.length - imageAtts.length;
+                  const trimmed = entry.content.trim();
+                  const pureAttSummary =
+                    !trimmed && atts.length > 0
+                      ? imageAtts.length > 0 && nonImageCount === 0
+                        ? `${imageAtts.length} 张图片`
+                        : imageAtts.length === 0 &&
+                            atts.every((a) => a.kind === "video")
+                          ? `${atts.length} 段视频`
+                          : `${atts.length} 个附件`
+                      : "";
+                  const excerpt = trimmed
+                    ? trimmed.length > 165
+                      ? `${trimmed.slice(0, 165).trim()}…`
+                      : trimmed
+                    : pureAttSummary;
 
                   return (
                     <button
@@ -326,6 +341,17 @@ export function TimelineView({
                                   ✦ 疑似多日合一
                                 </span>
                               )}
+                              {nonImageCount > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)]"
+                                  title={`包含 ${nonImageCount} 个附件`}
+                                >
+                                  <Paperclip className="h-3 w-3" />
+                                  <span className="tabular-nums">
+                                    {nonImageCount}
+                                  </span>
+                                </span>
+                              )}
                               {entry.audioRelPath && (
                                 <span title="包含原声录音">
                                   <Headphones className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
@@ -346,9 +372,46 @@ export function TimelineView({
                             </h3>
                           )}
 
-                          <p className="journal-prose line-clamp-3 whitespace-pre-line text-[15px] text-[var(--text-primary)]/90">
-                            {excerpt}
-                          </p>
+                          {excerpt && (
+                            <p
+                              className={`journal-prose line-clamp-3 whitespace-pre-line text-[15px] ${
+                                trimmed
+                                  ? "text-[var(--text-primary)]/90"
+                                  : "text-[var(--text-muted)]"
+                              }`}
+                            >
+                              {excerpt}
+                            </p>
+                          )}
+
+                          {imageAtts.length > 0 && (
+                            <div className="flex gap-2 pt-1">
+                              {imageAtts.slice(0, 3).map((img, i) => {
+                                const extra =
+                                  i === 2 && imageAtts.length > 3
+                                    ? imageAtts.length - 3
+                                    : 0;
+                                return (
+                                  <div
+                                    key={img.id}
+                                    className="relative h-16 w-16 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:h-18 sm:w-18"
+                                  >
+                                    <img
+                                      src={buildMediaUrl(img.relPath) || ""}
+                                      alt={img.originalName}
+                                      loading="lazy"
+                                      className="h-full w-full object-cover"
+                                    />
+                                    {extra > 0 && (
+                                      <div className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white">
+                                        +{extra}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
 
                           {entry.multiDayFlag === "flagged" &&
                             entry.multiDayHint?.reason && (

@@ -6,6 +6,10 @@ import { pipeline } from "stream/promises";
 import AdmZip from "adm-zip";
 import Database from "better-sqlite3";
 import { closeDb, CURRENT_SCHEMA_VERSION, getDb, getSqlite } from "../db";
+import {
+  countAllEntryAttachments,
+  getReferencedAttachmentRelPaths,
+} from "./attachments";
 import { waitForBatchQueueIdle } from "./batch-queue";
 import {
   ensureDataDirs,
@@ -13,7 +17,9 @@ import {
   getBackupsDir,
   getDataDir,
   getDbPath,
+  getEntryMediaDir,
   getImportsBackupDir,
+  getMediaDir,
 } from "./paths";
 import { recalculatePersonStats } from "./people";
 import {
@@ -178,13 +184,25 @@ function collectBackupStats(): BackupStatsSummary {
   } catch {
     yearReviewCount = 0;
   }
+  let circlesCount = 0;
+  try {
+    const cRow = sqlite
+      .prepare(`SELECT COUNT(*) AS cnt FROM circles`)
+      .get() as { cnt: number };
+    circlesCount = Number(cRow?.cnt || 0);
+  } catch {
+    circlesCount = 0;
+  }
   const audioStats = collectAudioStats();
+  const attStats = countAllEntryAttachments();
 
   return {
     entries: Number(entryRow?.cnt || 0),
     firstDate: entryRow?.first_date || null,
     lastDate: entryRow?.last_date || null,
     audios: audioStats.count,
+    attachments: attStats.count,
+    circles: circlesCount,
     people: Number(peopleRow?.cnt || 0),
     yearReviews: yearReviewCount,
   };
@@ -221,10 +239,13 @@ export function getBackupStorageInfo(): BackupStorageInfo {
     // ignore
   }
   const audioStats = collectAudioStats();
+  const attStats = countAllEntryAttachments();
   return {
     dataDir: getDataDir(),
     audioFileCount: audioStats.count,
     audioTotalBytes: audioStats.bytes,
+    attachmentFileCount: attStats.count,
+    attachmentTotalBytes: attStats.bytes,
     entryCount: Number(entryRow?.cnt || 0),
     peopleCount: Number(peopleRow?.cnt || 0),
     yearReviewCount,
@@ -469,6 +490,40 @@ export async function exportBackupPackage(
       }
     }
 
+    // Optional entry attachments (images, videos, audio files, PDFs)
+    const includeAttachments = options.includeAttachments !== false;
+    let includesAttachments = false;
+    if (includeAttachments) {
+      const refRels = getReferencedAttachmentRelPaths();
+      const mediaRoot = getMediaDir();
+      for (let i = 0; i < refRels.length; i++) {
+        const rel = refRels[i]; // e.g. entries/2027-01/abc.png
+        const abs = resolveSafeSubpath(mediaRoot, rel);
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+        const zipRel = `media/${rel}`;
+        const sha = await computeFileSha256(abs);
+        const bytes = fs.statSync(abs).size;
+        const zipFolder = path.posix.dirname(zipRel);
+        zip.addLocalFile(
+          abs,
+          zipFolder === "." ? "" : zipFolder,
+          path.posix.basename(zipRel)
+        );
+        manifestFiles.push({ path: zipRel, sha256: sha, bytes });
+        includesAttachments = true;
+        if (i % 5 === 0) {
+          emitProgress(
+            "attachments",
+            55 + Math.round((i / Math.max(1, refRels.length)) * 15),
+            `正在打包图片与附件（${i + 1} / ${refRels.length}）…`
+          );
+        }
+      }
+      if (!includesAttachments && refRels.length === 0) {
+        includesAttachments = true;
+      }
+    }
+
     // Always include Day One raw import backups if present
     const importsDir = getImportsBackupDir();
     const importRels = listFilesRecursive(importsDir);
@@ -508,6 +563,7 @@ export async function exportBackupPackage(
       sourceDevice: getSourceDeviceLabel(),
       encrypted: Boolean(password),
       includesAudio: Boolean(options.includeAudio),
+      includesAttachments,
       includesSecrets,
       stats,
     };
@@ -519,9 +575,13 @@ export async function exportBackupPackage(
 
     zip.addFile("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
 
-    // Store audio files uncompressed for speed and smaller CPU overhead
+    // Store media files uncompressed for speed and smaller CPU overhead
     for (const entry of zip.getEntries()) {
-      if (/\.(wav|mp3|m4a|webm|ogg|aac|flac)$/i.test(entry.entryName)) {
+      if (
+        /\.(wav|mp3|m4a|webm|ogg|aac|flac|jpg|jpeg|png|webp|gif|heic|heif|mp4|mov|m4v)$/i.test(
+          entry.entryName
+        )
+      ) {
         entry.header.method = 0; // STORED
       }
     }
@@ -580,6 +640,7 @@ export function previewBackupFile(filePath: string): BackupPreviewInfo {
       isNewerSchema: Number(header.schemaVersion || 1) > CURRENT_SCHEMA_VERSION,
       encrypted: true,
       includesAudio: Boolean(header.includesAudio),
+      includesAttachments: Boolean(header.includesAttachments),
       includesSecrets: Boolean(header.includesSecrets),
       stats: header.stats,
     };
@@ -614,6 +675,7 @@ export function previewBackupFile(filePath: string): BackupPreviewInfo {
     isNewerSchema: Number(manifest.schemaVersion || 1) > CURRENT_SCHEMA_VERSION,
     encrypted: false,
     includesAudio: Boolean(manifest.includesAudio),
+    includesAttachments: Boolean(manifest.includesAttachments),
     includesSecrets: Boolean(manifest.includesSecrets),
     stats: manifest.stats,
   };
@@ -698,9 +760,12 @@ async function runMergeFromExtractedDir(
   mergedPeople: number;
   mergedYearReviews: number;
   mergedAudios: number;
+  mergedAttachments: number;
+  mergedCircles: number;
 }> {
   const backupDbPath = path.join(extractedDir, "dearday.db");
   const backupAudiosDir = path.join(extractedDir, "audios");
+  const backupMediaEntriesDir = path.join(extractedDir, "media", "entries");
   const backupImportsDir = path.join(extractedDir, "imports_backup");
 
   // 1. Merge audio files first so any renamed audio paths can be rewritten cleanly on entries
@@ -754,6 +819,7 @@ async function runMergeFromExtractedDir(
   let mergedEntriesUpdated = 0;
   let mergedPeople = 0;
   let mergedYearReviews = 0;
+  let mergedCirclesCount = 0;
   const affectedPersonIds = new Set<string>();
 
   const hasYearReviewsInBackup = (() => {
@@ -769,6 +835,82 @@ async function runMergeFromExtractedDir(
       checkDb.close();
     }
   })();
+
+  const hasAttachmentsInBackup = (() => {
+    const checkDb = new Database(backupDbPath, { readonly: true });
+    try {
+      const row = checkDb
+        .prepare(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name='entry_attachments'`
+        )
+        .get();
+      return Boolean(row);
+    } finally {
+      checkDb.close();
+    }
+  })();
+
+  const hasCirclesInBackup = (() => {
+    const checkDb = new Database(backupDbPath, { readonly: true });
+    try {
+      const row = checkDb
+        .prepare(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name='circles'`
+        )
+        .get();
+      return Boolean(row);
+    } finally {
+      checkDb.close();
+    }
+  })();
+
+  // Merge media/entries/ with SHA-256 content dedupe (reuse existing local file if hash matches)
+  const localHashToRel = new Map<string, string>();
+  const targetMediaRoot = getMediaDir();
+  const targetEntriesDir = getEntryMediaDir();
+  if (fs.existsSync(backupMediaEntriesDir)) {
+    for (const rel of listFilesRecursive(targetEntriesDir)) {
+      try {
+        const abs = path.join(targetEntriesDir, rel);
+        const h = await computeFileSha256(abs);
+        if (!localHashToRel.has(h)) localHashToRel.set(h, `entries/${rel}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const remappedAttachmentRels = new Map<string, string>();
+  let mergedAttachments = 0;
+  if (fs.existsSync(backupMediaEntriesDir)) {
+    for (const rel of listFilesRecursive(backupMediaEntriesDir)) {
+      const fullRel = `entries/${rel}`;
+      const srcAbs = path.join(backupMediaEntriesDir, rel);
+      const srcHash = await computeFileSha256(srcAbs);
+      if (localHashToRel.has(srcHash)) {
+        remappedAttachmentRels.set(fullRel, localHashToRel.get(srcHash)!);
+        continue;
+      }
+      const destAbs = resolveSafeSubpath(targetMediaRoot, fullRel);
+      if (!fs.existsSync(destAbs)) {
+        fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+        fs.copyFileSync(srcAbs, destAbs);
+        localHashToRel.set(srcHash, fullRel);
+        mergedAttachments++;
+      } else {
+        const parsed = path.posix.parse(fullRel);
+        const renamedRel = path.posix.join(
+          parsed.dir,
+          `${parsed.name}_imp_${Date.now().toString(36).slice(-4)}${parsed.ext}`
+        );
+        const renamedAbs = resolveSafeSubpath(targetMediaRoot, renamedRel);
+        fs.mkdirSync(path.dirname(renamedAbs), { recursive: true });
+        fs.copyFileSync(srcAbs, renamedAbs);
+        localHashToRel.set(srcHash, renamedRel);
+        remappedAttachmentRels.set(fullRel, renamedRel);
+        mergedAttachments++;
+      }
+    }
+  }
 
   sqlite.exec(`ATTACH DATABASE '${sqlIdentEscape(backupDbPath)}' AS bkp`);
 
@@ -1113,6 +1255,146 @@ async function runMergeFromExtractedDir(
         }
       }
 
+      // 6b) entry_attachments (dedupe by id; reuse existing local path by sha256)
+      // Note: entry_id may be NULL for direct circle attachments (V1.6)
+      if (hasAttachmentsInBackup) {
+        const bkpAtts = sqlite
+          .prepare(`SELECT * FROM bkp.entry_attachments`)
+          .all() as Array<Record<string, unknown>>;
+        for (const a of bkpAtts) {
+          const aid = String(a.id);
+          const eid = a.entry_id ? String(a.entry_id) : null;
+          const existsAtt = sqlite
+            .prepare(`SELECT 1 FROM entry_attachments WHERE id = ?`)
+            .get(aid);
+          if (existsAtt) continue;
+          if (eid) {
+            const existsEntry = sqlite
+              .prepare(`SELECT 1 FROM entries WHERE id = ?`)
+              .get(eid);
+            if (!existsEntry) continue;
+          }
+          const origRel = String(a.rel_path);
+          const sha = String(a.sha256 || "");
+          const resolvedRel =
+            (sha && localHashToRel.get(sha)) ||
+            remappedAttachmentRels.get(origRel) ||
+            origRel;
+          sqlite
+            .prepare(
+              `INSERT OR IGNORE INTO entry_attachments (
+                id, entry_id, kind, rel_path, original_name, mime_type,
+                size_bytes, sha256, width, height, duration_sec, sort_order, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              aid,
+              eid,
+              a.kind,
+              resolvedRel,
+              a.original_name,
+              a.mime_type,
+              a.size_bytes,
+              sha,
+              a.width ?? null,
+              a.height ?? null,
+              a.duration_sec ?? null,
+              a.sort_order ?? 0,
+              a.created_at
+            );
+        }
+      }
+
+      // 6c) circles, circle_items, circle_people (V1.6)
+      if (hasCirclesInBackup) {
+        const bkpCircles = sqlite
+          .prepare(`SELECT * FROM bkp.circles`)
+          .all() as Array<Record<string, unknown>>;
+        for (const c of bkpCircles) {
+          const cid = String(c.id);
+          const bkpUpdated = Number(c.updated_at || 0);
+          const existing = sqlite
+            .prepare(`SELECT id, updated_at FROM circles WHERE id = ?`)
+            .get(cid) as { id: string; updated_at: number } | undefined;
+          if (!existing || bkpUpdated > Number(existing.updated_at || 0)) {
+            sqlite
+              .prepare(
+                `INSERT OR REPLACE INTO circles (
+                  id, title, summary, tag, status, closed_note, closed_at,
+                  ai_advice_json, ai_advice_updated_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(
+                cid,
+                c.title,
+                c.summary ?? null,
+                c.tag ?? null,
+                c.status ?? "active",
+                c.closed_note ?? null,
+                c.closed_at ?? null,
+                c.ai_advice_json ?? null,
+                c.ai_advice_updated_at ?? null,
+                c.created_at,
+                bkpUpdated
+              );
+            mergedCirclesCount++;
+          }
+        }
+
+        const bkpItems = sqlite
+          .prepare(`SELECT * FROM bkp.circle_items`)
+          .all() as Array<Record<string, unknown>>;
+        for (const it of bkpItems) {
+          const itId = String(it.id);
+          const cid = String(it.circle_id);
+          const circleExists = sqlite
+            .prepare(`SELECT 1 FROM circles WHERE id = ?`)
+            .get(cid);
+          if (!circleExists) continue;
+          const eid = it.entry_id ? String(it.entry_id) : null;
+          const resolvedEid =
+            eid && sqlite.prepare(`SELECT 1 FROM entries WHERE id = ?`).get(eid)
+              ? eid
+              : null;
+          sqlite
+            .prepare(
+              `INSERT OR IGNORE INTO circle_items (
+                id, circle_id, entry_id, happened_date, excerpt,
+                attachment_ids_json, sort_order, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              itId,
+              cid,
+              resolvedEid,
+              it.happened_date,
+              it.excerpt,
+              it.attachment_ids_json ?? "[]",
+              it.sort_order ?? 0,
+              it.created_at,
+              it.updated_at
+            );
+        }
+
+        const bkpCirclePeople = sqlite
+          .prepare(`SELECT * FROM bkp.circle_people`)
+          .all() as Array<Record<string, unknown>>;
+        for (const cp of bkpCirclePeople) {
+          const cid = String(cp.circle_id);
+          const mappedPid = personIdMap.get(String(cp.person_id));
+          if (!mappedPid) continue;
+          const circleExists = sqlite
+            .prepare(`SELECT 1 FROM circles WHERE id = ?`)
+            .get(cid);
+          if (!circleExists) continue;
+          sqlite
+            .prepare(
+              `INSERT OR IGNORE INTO circle_people (circle_id, person_id) VALUES (?, ?)`
+            )
+            .run(cid, mappedPid);
+        }
+      }
+
       // 7) app_settings: keep local settings intact; only adopt style profile when local is empty
       const localGuide = getSetting<string>("style_profile_guide", "").trim();
       if (!localGuide) {
@@ -1166,6 +1448,8 @@ async function runMergeFromExtractedDir(
     mergedPeople,
     mergedYearReviews,
     mergedAudios,
+    mergedAttachments,
+    mergedCircles: mergedCirclesCount,
   };
 }
 
@@ -1275,6 +1559,8 @@ export async function restoreBackupPackage(options: {
     let mergedPeople = 0;
     let mergedYearReviews = 0;
     let mergedAudios = 0;
+    let mergedAttachments = 0;
+    let mergedCircles = 0;
     let secretsRestored = false;
 
     try {
@@ -1311,6 +1597,16 @@ export async function restoreBackupPackage(options: {
           copyDirRecursive(path.join(extractedDir, "audios"), targetAudios);
         }
 
+        if (manifest.includesAttachments) {
+          const extractedEntriesMedia = path.join(extractedDir, "media", "entries");
+          const targetEntriesMedia = getEntryMediaDir();
+          fs.rmSync(targetEntriesMedia, { recursive: true, force: true });
+          fs.mkdirSync(targetEntriesMedia, { recursive: true });
+          if (fs.existsSync(extractedEntriesMedia)) {
+            copyDirRecursive(extractedEntriesMedia, targetEntriesMedia);
+          }
+        }
+
         const extractedImports = path.join(extractedDir, "imports_backup");
         if (fs.existsSync(extractedImports)) {
           const targetImports = getImportsBackupDir();
@@ -1336,6 +1632,8 @@ export async function restoreBackupPackage(options: {
         mergedPeople = postStats.people;
         mergedYearReviews = postStats.yearReviews;
         mergedAudios = postStats.audios;
+        mergedAttachments = postStats.attachments ?? 0;
+        mergedCircles = postStats.circles ?? 0;
       } else {
         // Merge mode
         emitProgress("merge", 75, "正在将备份合并到当前日记本…");
@@ -1345,6 +1643,8 @@ export async function restoreBackupPackage(options: {
         mergedPeople = mergeRes.mergedPeople;
         mergedYearReviews = mergeRes.mergedYearReviews;
         mergedAudios = mergeRes.mergedAudios;
+        mergedAttachments = mergeRes.mergedAttachments;
+        mergedCircles = mergeRes.mergedCircles;
 
         if (decryptedSecrets) {
           const existingSecrets = exportDecryptedProviderSecrets();
@@ -1379,6 +1679,8 @@ export async function restoreBackupPackage(options: {
       mergedPeople,
       mergedYearReviews,
       mergedAudios,
+      mergedAttachments,
+      mergedCircles,
       secretsRestored,
       needsApiKeyNotice,
     };

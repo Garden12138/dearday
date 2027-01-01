@@ -6,6 +6,8 @@ import { OnboardingModal } from "./components/OnboardingModal";
 import { RestorePreviewModal } from "./components/RestorePreviewModal";
 import { DesktopProvider, useDesktop } from "./context/DesktopContext";
 import { CalendarView } from "./views/CalendarView";
+import { CircleDetailView } from "./views/CircleDetailView";
+import { CirclesView } from "./views/CirclesView";
 import { EntryDetailView } from "./views/EntryDetailView";
 import { PeopleView } from "./views/PeopleView";
 import { PersonDetailView } from "./views/PersonDetailView";
@@ -30,6 +32,10 @@ function ActiveView() {
       return <PeopleView />;
     case "person":
       return <PersonDetailView personId={route.personId} />;
+    case "circles":
+      return <CirclesView />;
+    case "circle":
+      return <CircleDetailView circleId={route.circleId} />;
     case "entry":
       return <EntryDetailView entryId={route.entryId} />;
     case "yearReview":

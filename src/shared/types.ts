@@ -167,6 +167,8 @@ export interface BackupStatsSummary {
   firstDate: string | null;
   lastDate: string | null;
   audios: number;
+  attachments?: number;
+  circles?: number;
   people: number;
   yearReviews: number;
 }
@@ -186,6 +188,7 @@ export interface BackupManifest {
   sourceDevice: string;
   encrypted: boolean;
   includesAudio: boolean;
+  includesAttachments?: boolean;
   includesSecrets: boolean;
   stats: BackupStatsSummary;
   files: BackupFileEntry[];
@@ -203,12 +206,14 @@ export interface BackupPreviewInfo {
   isNewerSchema: boolean;
   encrypted: boolean;
   includesAudio: boolean;
+  includesAttachments?: boolean;
   includesSecrets: boolean;
   stats: BackupStatsSummary;
 }
 
 export interface BackupExportOptions {
   includeAudio: boolean;
+  includeAttachments?: boolean;
   password?: string;
   includeSecrets: boolean;
   targetPath?: string;
@@ -229,6 +234,8 @@ export interface BackupRestoreResult {
   mergedPeople: number;
   mergedYearReviews: number;
   mergedAudios: number;
+  mergedAttachments?: number;
+  mergedCircles?: number;
   secretsRestored: boolean;
   needsApiKeyNotice: boolean;
 }
@@ -252,6 +259,8 @@ export interface BackupStorageInfo {
   dataDir: string;
   audioFileCount: number;
   audioTotalBytes: number;
+  attachmentFileCount?: number;
+  attachmentTotalBytes?: number;
   entryCount: number;
   peopleCount: number;
   yearReviewCount: number;
@@ -347,6 +356,8 @@ export interface YearReviewStats {
     city: string | null;
   } | null;
   comparison: YearReviewPrevComparison | null;
+  circlesCreated?: number;
+  circlesClosed?: number;
 }
 
 export interface YearReviewMonthlyDigest {
@@ -543,6 +554,126 @@ export interface EntryMentionDTO {
   sentiment: MentionSentiment;
 }
 
+export type EntryAttachmentKind = "image" | "video" | "audio" | "file";
+
+export interface EntryAttachmentDTO {
+  id: string;
+  entryId: string;
+  kind: EntryAttachmentKind;
+  relPath: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  width: number | null;
+  height: number | null;
+  durationSec: number | null;
+  sortOrder: number;
+  createdAt: number;
+}
+
+export interface PendingAttachmentDTO {
+  tempId: string;
+  kind: EntryAttachmentKind;
+  relPath: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  width?: number | null;
+  height?: number | null;
+  durationSec?: number | null;
+}
+
+export type CircleTag = "委屈" | "扯皮" | "吐槽" | "边界" | "其他";
+export type CircleStatus = "active" | "closed";
+export type CircleScanFlag = "none" | "suggested" | "dismissed" | "linked";
+
+export interface CircleScanHint {
+  reason: string;
+  suggestedTitle: string;
+  suggestedTag: CircleTag;
+  matchedCircleId: string | null;
+  excerpt: string;
+  detector?: "ai" | "heuristic";
+}
+
+export interface CircleAiAdvice {
+  recap: string;
+  keyPoints: string[];
+  emotionalAdvice: string;
+  actionAdvice: string[];
+  modelUsed: string;
+  usedTextFallback?: boolean;
+  generatedAt: number;
+}
+
+export interface CirclePersonBadge {
+  id: string;
+  canonicalName: string;
+  avatarColor: string;
+  relationshipTag: string | null;
+}
+
+export interface CircleDTO {
+  id: string;
+  title: string;
+  summary: string | null;
+  tag: CircleTag | null;
+  status: CircleStatus;
+  closedNote: string | null;
+  closedAt: number | null;
+  aiAdvice: CircleAiAdvice | null;
+  aiAdviceUpdatedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  itemCount: number;
+  imageCount: number;
+  attachmentCount: number;
+  spanDays: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  latestExcerpt: string | null;
+  people: CirclePersonBadge[];
+  hasNewItemsSinceAdvice: boolean;
+}
+
+export interface CircleItemDTO {
+  id: string;
+  circleId: string;
+  entryId: string | null;
+  happenedDate: string;
+  excerpt: string;
+  attachmentIds: string[];
+  attachments: EntryAttachmentDTO[];
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+  entryExists?: boolean;
+}
+
+export interface CircleDetailDTO {
+  circle: CircleDTO;
+  items: CircleItemDTO[];
+}
+
+export interface CircleScanCandidateDTO {
+  entryId: string;
+  logicalDate: string;
+  snippet: string;
+  hint: CircleScanHint;
+  attachments: EntryAttachmentDTO[];
+}
+
+export interface CircleScanResult {
+  scannedCount: number;
+  suggestedCount: number;
+  detector: "ai" | "heuristic";
+  usedModelLabel?: string;
+  candidates: CircleScanCandidateDTO[];
+  errors: string[];
+}
+
 export interface EntryDTO {
   id: string;
   logicalDate: string;
@@ -570,6 +701,9 @@ export interface EntryDTO {
   canRestoreImport?: boolean;
   similarityScore?: number;
   mentions?: EntryMentionDTO[];
+  attachments?: EntryAttachmentDTO[];
+  circleScanFlag?: CircleScanFlag;
+  circleScanHint?: CircleScanHint | null;
 }
 
 export interface CreateEntryInput {
@@ -593,6 +727,7 @@ export interface CreateEntryInput {
     contextSnippet: string;
     sentiment?: MentionSentiment;
   }>;
+  pendingAttachments?: PendingAttachmentDTO[];
 }
 
 export interface UpdateEntryInput {
@@ -644,6 +779,8 @@ export interface CalendarDayInfo {
   isStarred: boolean;
   hasAudio: boolean;
   hasFlagged: boolean;
+  attachmentCount?: number;
+  coverImageRelPath?: string | null;
   entryIds: string[];
   snippet: string;
 }
@@ -745,6 +882,7 @@ export interface SplitSegmentInput {
   title?: string | null;
   moodLabel?: string | null;
   moodCategory?: MoodCategory | null;
+  attachmentIds?: string[];
 }
 
 export interface VoiceDiaryResult {
@@ -1121,6 +1259,80 @@ export interface DearDayAPI {
       fallbackNote?: string;
     }>;
     onProgress: (cb: (event: YearReviewProgressEvent) => void) => () => void;
+  };
+
+  attachments: {
+    pickFiles: () => Promise<{
+      canceled: boolean;
+      items: PendingAttachmentDTO[];
+      skipped?: string[];
+    }>;
+    saveFromFilePath: (filePath: string) => Promise<PendingAttachmentDTO>;
+    saveFromBuffer: (payload: {
+      bytes: Uint8Array;
+      originalName: string;
+      mimeType: string;
+    }) => Promise<PendingAttachmentDTO>;
+    addToEntry: (
+      entryId: string,
+      pending: PendingAttachmentDTO[]
+    ) => Promise<EntryAttachmentDTO[]>;
+    remove: (attachmentId: string) => Promise<boolean>;
+    discardPending: (relPath: string) => Promise<boolean>;
+    openExternal: (relPath: string) => Promise<{ ok: boolean; error?: string }>;
+    revealInFinder: (relPath: string) => Promise<boolean>;
+  };
+
+  circles: {
+    list: (status?: CircleStatus | "all") => Promise<CircleDTO[]>;
+    getDetail: (circleId: string) => Promise<CircleDetailDTO | null>;
+    listForPerson: (personId: string) => Promise<CircleDTO[]>;
+    create: (input: {
+      title: string;
+      summary?: string | null;
+      tag?: CircleTag | null;
+      personIds?: string[];
+      initialItem?: {
+        entryId?: string | null;
+        happenedDate: string;
+        excerpt: string;
+        attachmentIds?: string[];
+        pendingAttachments?: PendingAttachmentDTO[];
+      };
+    }) => Promise<CircleDetailDTO>;
+    update: (
+      circleId: string,
+      patch: {
+        title?: string;
+        summary?: string | null;
+        tag?: CircleTag | null;
+        personIds?: string[];
+      }
+    ) => Promise<CircleDetailDTO | null>;
+    setStatus: (
+      circleId: string,
+      status: CircleStatus,
+      closedNote?: string | null
+    ) => Promise<CircleDetailDTO | null>;
+    delete: (circleId: string) => Promise<boolean>;
+    addItem: (
+      circleId: string,
+      input: {
+        entryId?: string | null;
+        happenedDate: string;
+        excerpt: string;
+        attachmentIds?: string[];
+        pendingAttachments?: PendingAttachmentDTO[];
+        personIds?: string[];
+      }
+    ) => Promise<CircleDetailDTO>;
+    removeItem: (itemId: string) => Promise<boolean>;
+    generateAdvice: (circleId: string) => Promise<CircleDetailDTO>;
+    scanEntries: (options?: {
+      scope?: "recent30" | "all";
+    }) => Promise<CircleScanResult>;
+    listSuggestions: () => Promise<CircleScanCandidateDTO[]>;
+    dismissSuggestion: (entryId: string) => Promise<boolean>;
   };
 
   getPathForFile: (file: File) => string;

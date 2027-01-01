@@ -204,6 +204,47 @@ const api: DearDayAPI = {
       subscribe<YearReviewProgressEvent>("yearReview:progress", cb),
   },
 
+  attachments: {
+    pickFiles: () => ipcRenderer.invoke("attachments:pickFiles"),
+    saveFromFilePath: (filePath) =>
+      ipcRenderer.invoke("attachments:saveFromFilePath", filePath),
+    saveFromBuffer: (payload) =>
+      ipcRenderer.invoke("attachments:saveFromBuffer", payload),
+    addToEntry: (entryId, pending) =>
+      ipcRenderer.invoke("attachments:addToEntry", entryId, pending),
+    remove: (attachmentId) =>
+      ipcRenderer.invoke("attachments:remove", attachmentId),
+    discardPending: (relPath) =>
+      ipcRenderer.invoke("attachments:discardPending", relPath),
+    openExternal: (relPath) =>
+      ipcRenderer.invoke("attachments:openExternal", relPath),
+    revealInFinder: (relPath) =>
+      ipcRenderer.invoke("attachments:revealInFinder", relPath),
+  },
+
+  circles: {
+    list: (status) => ipcRenderer.invoke("circles:list", status),
+    getDetail: (circleId) => ipcRenderer.invoke("circles:getDetail", circleId),
+    listForPerson: (personId) =>
+      ipcRenderer.invoke("circles:listForPerson", personId),
+    create: (input) => ipcRenderer.invoke("circles:create", input),
+    update: (circleId, patch) =>
+      ipcRenderer.invoke("circles:update", circleId, patch),
+    setStatus: (circleId, status, closedNote) =>
+      ipcRenderer.invoke("circles:setStatus", circleId, status, closedNote),
+    delete: (circleId) => ipcRenderer.invoke("circles:delete", circleId),
+    addItem: (circleId, input) =>
+      ipcRenderer.invoke("circles:addItem", circleId, input),
+    removeItem: (itemId) => ipcRenderer.invoke("circles:removeItem", itemId),
+    generateAdvice: (circleId) =>
+      ipcRenderer.invoke("circles:generateAdvice", circleId),
+    scanEntries: (options) =>
+      ipcRenderer.invoke("circles:scanEntries", options),
+    listSuggestions: () => ipcRenderer.invoke("circles:listSuggestions"),
+    dismissSuggestion: (entryId) =>
+      ipcRenderer.invoke("circles:dismissSuggestion", entryId),
+  },
+
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
 
   onEntriesChanged: (cb) =>

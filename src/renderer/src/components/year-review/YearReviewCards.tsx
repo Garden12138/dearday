@@ -488,6 +488,15 @@ export function buildReviewSlides(params: {
           </span>{" "}
           个夜晚
         </p>
+        {(stats.circlesCreated ?? 0) > 0 && (
+          <p className="text-xs text-[var(--text-muted)]">
+            这一年你画了 {stats.circlesCreated} 个圈圈
+            {(stats.circlesClosed ?? 0) > 0
+              ? `，其中 ${stats.circlesClosed} 个已经顺利翻篇`
+              : ""}
+            。
+          </p>
+        )}
         {review.status === "draft" && (
           <p className="text-[11px] text-[var(--text-muted)]">
             截至 {formatDateCNShort(review.rangeEndDate)} 的阶段预览

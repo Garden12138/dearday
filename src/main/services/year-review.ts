@@ -29,6 +29,7 @@ import {
   YEAR_REVIEW_SUMMARY_SCHEMA,
   YEAR_REVIEW_SUMMARY_SYSTEM_PROMPT,
 } from "./ai/prompts";
+import { getCircleYearStats } from "./circles";
 import { ensureDataDirs, getMediaDir, resolveSafeMediaPath } from "./paths";
 import { isProviderConfigured, resolveTaskSlot } from "./settings";
 import type {
@@ -470,6 +471,8 @@ export function computeYearReviewStats(year: number): YearReviewStats {
     };
   }
 
+  const circleStats = getCircleYearStats(year);
+
   return {
     year,
     rangeEndDate,
@@ -495,6 +498,8 @@ export function computeYearReviewStats(year: number): YearReviewStats {
     rainyNights,
     coldestNight,
     comparison,
+    circlesCreated: circleStats.circlesCreated,
+    circlesClosed: circleStats.circlesClosed,
   };
 }
 

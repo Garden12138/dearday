@@ -5,12 +5,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CircleDashed,
   Edit3,
   Pin,
 } from "lucide-react";
 import { formatDiaryDateCN } from "@shared/date-utils";
 import {
   SENTIMENT_META,
+  type CircleDTO,
   type PersonDTO,
   type PersonTimelineItemDTO,
 } from "@shared/types";
@@ -22,6 +24,7 @@ export function PersonDetailView({ personId }: { personId: string }) {
   const { navigate } = useDesktop();
   const [person, setPerson] = useState<PersonDTO | null>(null);
   const [timeline, setTimeline] = useState<PersonTimelineItemDTO[]>([]);
+  const [linkedCircles, setLinkedCircles] = useState<CircleDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState(false);
@@ -35,7 +38,11 @@ export function PersonDetailView({ personId }: { personId: string }) {
   const loadDetail = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await window.dearday.people.getDetail(personId);
+      const [data, circles] = await Promise.all([
+        window.dearday.people.getDetail(personId),
+        window.dearday.circles.listForPerson(personId).catch(() => []),
+      ]);
+      setLinkedCircles(circles || []);
       if (data) {
         setPerson(data.person);
         setTimeline(data.timeline || []);
@@ -173,6 +180,28 @@ export function PersonDetailView({ personId }: { personId: string }) {
                 <p className="journal-prose mt-3 text-sm text-[var(--text-secondary)]">
                   {person.notes}
                 </p>
+              )}
+
+              {linkedCircles.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                    <CircleDashed className="h-3 w-3 text-[var(--accent-amber)]" />
+                    <span>和 TA 有关的圈圈：</span>
+                  </span>
+                  {linkedCircles.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        navigate({ view: "circle", circleId: c.id })
+                      }
+                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)]"
+                    >
+                      {c.title}
+                      {c.status === "closed" ? "（已翻篇）" : ""}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>

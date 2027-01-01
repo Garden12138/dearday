@@ -8,11 +8,21 @@ import {
   personMentions,
   rawImports,
 } from "../db";
+import {
+  attachPendingToEntry,
+  cleanupUnreferencedFiles,
+  getAttachmentsByEntryIds,
+  getAttachmentsForEntry,
+  getRelPathsForEntry,
+} from "./attachments";
 import type {
   AiProcessedStatus,
   CalendarData,
   CalendarDayInfo,
+  CircleScanFlag,
+  CircleScanHint,
   CreateEntryInput,
+  EntryAttachmentDTO,
   EntryDTO,
   EntryMentionDTO,
   EntrySource,
@@ -41,6 +51,7 @@ export function rowToEntryDTO(
   extras?: {
     canRestoreImport?: boolean;
     mentions?: EntryMentionDTO[];
+    attachments?: EntryAttachmentDTO[];
     similarityScore?: number;
   }
 ): EntryDTO {
@@ -65,6 +76,11 @@ export function rowToEntryDTO(
     splitIndex: row.splitIndex ?? null,
     multiDayFlag: (row.multiDayFlag as MultiDayFlag) || "none",
     multiDayHint: safeParseJson<MultiDayHint | null>(row.multiDayHintJson, null),
+    circleScanFlag: (row.circleScanFlag as CircleScanFlag) || "none",
+    circleScanHint: safeParseJson<CircleScanHint | null>(
+      row.circleScanHintJson,
+      null
+    ),
     aiProcessedStatus: (row.aiProcessedStatus as AiProcessedStatus) || "pending",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -72,6 +88,9 @@ export function rowToEntryDTO(
       ? { canRestoreImport: extras.canRestoreImport }
       : {}),
     ...(extras?.mentions !== undefined ? { mentions: extras.mentions } : {}),
+    ...(extras?.attachments !== undefined
+      ? { attachments: extras.attachments }
+      : {}),
     ...(extras?.similarityScore !== undefined
       ? { similarityScore: extras.similarityScore }
       : {}),
@@ -126,7 +145,8 @@ export function getEntryById(id: string): EntryDTO | null {
   }
 
   const mentions = getEntryMentions(row.id);
-  return rowToEntryDTO(row, { canRestoreImport, mentions });
+  const attachments = getAttachmentsForEntry(row.id);
+  return rowToEntryDTO(row, { canRestoreImport, mentions, attachments });
 }
 
 export function getEntriesByLogicalDate(logicalDate: string): EntryDTO[] {
@@ -137,7 +157,10 @@ export function getEntriesByLogicalDate(logicalDate: string): EntryDTO[] {
     .where(eq(entries.logicalDate, logicalDate))
     .orderBy(desc(entries.createdAt))
     .all();
-  return rows.map((r) => rowToEntryDTO(r));
+  const attMap = getAttachmentsByEntryIds(rows.map((r) => r.id));
+  return rows.map((r) =>
+    rowToEntryDTO(r, { attachments: attMap.get(r.id) ?? [] })
+  );
 }
 
 export function listEntries(filter: ListEntriesFilter = {}): ListEntriesResult {
@@ -202,8 +225,12 @@ export function listEntries(filter: ListEntriesFilter = {}): ListEntriesResult {
     .from(entries)
     .get();
 
+  const attMap = getAttachmentsByEntryIds(rows.map((r) => r.id));
+
   return {
-    items: rows.map((r) => rowToEntryDTO(r)),
+    items: rows.map((r) =>
+      rowToEntryDTO(r, { attachments: attMap.get(r.id) ?? [] })
+    ),
     total: Number(totalRow?.count ?? 0),
     flaggedCount: Number(flaggedRow?.count ?? 0),
     totalNights: Number(nightsRow?.count ?? 0),
@@ -242,6 +269,10 @@ export function createEntry(input: CreateEntryInput): EntryDTO {
       updatedAt: now,
     })
     .run();
+
+  if (input.pendingAttachments?.length) {
+    attachPendingToEntry(id, input.pendingAttachments);
+  }
 
   return getEntryById(id)!;
 }
@@ -297,7 +328,11 @@ export function updateEntry(id: string, input: UpdateEntryInput): EntryDTO | nul
 
 export function deleteEntry(id: string): boolean {
   const db = getDb();
+  const relPaths = getRelPathsForEntry(id);
   const result = db.delete(entries).where(eq(entries.id, id)).run();
+  if (result.changes > 0 && relPaths.length > 0) {
+    cleanupUnreferencedFiles(relPaths);
+  }
   return result.changes > 0;
 }
 
@@ -340,10 +375,24 @@ export function getCalendarData(yearMonth?: string): CalendarData {
   }>;
 
   const byDate = new Map<string, CalendarDayInfo>();
+  const attMap = getAttachmentsByEntryIds(rows.map((r) => r.id));
 
   for (const r of rows) {
     const cur = byDate.get(r.logical_date);
-    const snippet = r.content.replace(/\s+/g, " ").trim().slice(0, 64);
+    const entryAtts = attMap.get(r.id) ?? [];
+    const firstImg = entryAtts.find((a) => a.kind === "image")?.relPath ?? null;
+    const rawSnippet = r.content.replace(/\s+/g, " ").trim().slice(0, 64);
+    const snippet =
+      rawSnippet ||
+      (entryAtts.length > 0
+        ? (() => {
+            const imgs = entryAtts.filter((a) => a.kind === "image").length;
+            const vids = entryAtts.filter((a) => a.kind === "video").length;
+            if (imgs > 0 && vids === 0) return `${imgs} 张图片`;
+            if (vids > 0 && imgs === 0) return `${vids} 段视频`;
+            return `${entryAtts.length} 个附件`;
+          })()
+        : "");
     if (!cur) {
       byDate.set(r.logical_date, {
         logicalDate: r.logical_date,
@@ -353,12 +402,16 @@ export function getCalendarData(yearMonth?: string): CalendarData {
         isStarred: r.is_starred === 1,
         hasAudio: Boolean(r.audio_rel_path),
         hasFlagged: r.multi_day_flag === "flagged",
+        attachmentCount: entryAtts.length,
+        coverImageRelPath: firstImg,
         entryIds: [r.id],
         snippet,
       });
     } else {
       cur.count += 1;
       cur.entryIds.push(r.id);
+      cur.attachmentCount = (cur.attachmentCount || 0) + entryAtts.length;
+      if (!cur.coverImageRelPath && firstImg) cur.coverImageRelPath = firstImg;
       if (!cur.moodCategory && r.mood_category) {
         cur.moodCategory = r.mood_category as MoodCategory;
       }
@@ -421,5 +474,9 @@ export function getEntriesByIds(ids: string[]): EntryDTO[] {
   const db = getDb();
   const rows = db.select().from(entries).where(inArray(entries.id, ids)).all();
   const map = new Map(rows.map((r) => [r.id, rowToEntryDTO(r)]));
+  const attMap = getAttachmentsByEntryIds(rows.map((r) => r.id));
+  for (const [id, dto] of map.entries()) {
+    dto.attachments = attMap.get(id) ?? [];
+  }
   return ids.map((id) => map.get(id)).filter((e): e is EntryDTO => Boolean(e));
 }

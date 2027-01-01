@@ -70,6 +70,8 @@ export function ManualSplitMode({
   const [segmentTextOverrides, setSegmentTextOverrides] = useState<
     Record<number, string>
   >({});
+  // Maps attachmentId -> assigned segment index (default 0)
+  const [attAssign, setAttAssign] = useState<Record<string, number>>({});
   const [backfillWeather, setBackfillWeather] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,6 +176,8 @@ export function ManualSplitMode({
     setCursorEditIdx(null);
   };
 
+  const entryAttachments = entry.attachments || [];
+
   const resolvedSegments = rawSegments.map((rawText, idx) => ({
     logicalDate:
       segmentDates[idx] || defaultDatesForSegments[idx] || entry.logicalDate,
@@ -181,6 +185,9 @@ export function ManualSplitMode({
       segmentTextOverrides[idx] !== undefined
         ? segmentTextOverrides[idx]
         : rawText,
+    attachmentIds: entryAttachments
+      .filter((a) => (attAssign[a.id] ?? 0) === idx)
+      .map((a) => a.id),
   }));
 
   const handleConfirmSplit = async () => {
@@ -506,6 +513,48 @@ export function ManualSplitMode({
                   rows={Math.max(4, Math.ceil(seg.content.length / 40))}
                   className="journal-prose w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50 p-3.5 text-[15px] outline-none focus:border-[var(--accent-amber)]/50"
                 />
+
+                {entryAttachments.length > 0 && (
+                  <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-2.5 text-[11px]">
+                    <div className="text-[var(--text-muted)]">
+                      归属这篇日记的附件（点击切换）
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {entryAttachments.map((att) => {
+                        const assignedIdx = attAssign[att.id] ?? 0;
+                        const active = assignedIdx === idx;
+                        return (
+                          <button
+                            key={att.id}
+                            type="button"
+                            onClick={() =>
+                              setAttAssign((prev) => ({
+                                ...prev,
+                                [att.id]: idx,
+                              }))
+                            }
+                            className="max-w-[180px] truncate rounded-full border px-2.5 py-0.5 transition-colors"
+                            style={{
+                              borderColor: active
+                                ? "var(--accent-amber)"
+                                : "var(--border-subtle)",
+                              backgroundColor: active
+                                ? "var(--accent-amber-soft)"
+                                : "var(--bg-surface)",
+                              color: active
+                                ? "var(--accent-amber)"
+                                : "var(--text-muted)",
+                            }}
+                            title={`当前归属第 ${assignedIdx + 1} 篇`}
+                          >
+                            {active ? "✓ " : ""}
+                            {att.originalName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

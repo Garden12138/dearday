@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
+  CircleDashed,
   Feather,
   FileArchive,
   Scissors,
@@ -14,6 +15,7 @@ import type {
   StyleProfileState,
 } from "@shared/types";
 import { BatchAiPanel } from "../components/BatchAiPanel";
+import { CircleScanPanel } from "../components/CircleScanPanel";
 import { DayOneImportPanel } from "../components/DayOneImportPanel";
 import { MultiDayScanPanel } from "../components/MultiDayScanPanel";
 import { StyleProfilePanel } from "../components/StyleProfilePanel";
@@ -37,6 +39,7 @@ export function WorkshopView({
   const [storageInfo, setStorageInfo] = useState<BackupStorageInfo | null>(null);
   const [styleState, setStyleState] = useState<StyleProfileState | null>(null);
   const [batchStatus, setBatchStatus] = useState<BatchQueueStatus | null>(null);
+  const [circleSuggestionCount, setCircleSuggestionCount] = useState(0);
 
   useEffect(() => {
     setActivePanel(initialPanel ?? null);
@@ -48,11 +51,13 @@ export function WorkshopView({
       window.dearday.backup.getInfo().catch(() => null),
       window.dearday.styleProfile.get().catch(() => null),
       window.dearday.batch.getStatus().catch(() => null),
-    ]).then(([info, style, batch]) => {
+      window.dearday.circles.listSuggestions().catch(() => []),
+    ]).then(([info, style, batch, cSugs]) => {
       if (cancelled) return;
       if (info) setStorageInfo(info);
       if (style) setStyleState(style);
       if (batch) setBatchStatus(batch);
+      if (cSugs) setCircleSuggestionCount(cSugs.length);
     });
     return () => {
       cancelled = true;
@@ -128,6 +133,19 @@ export function WorkshopView({
       needsAi: true,
       cta:
         batchStatus && batchStatus.pending > 0 ? "开始整理" : "查看进度",
+    },
+    {
+      id: "circles",
+      title: "翻找值得画圈的事",
+      desc: "悄悄从旧日记里找出受委屈或还在扯皮的事",
+      statusText:
+        circleSuggestionCount > 0
+          ? `还有 ${circleSuggestionCount} 篇待你决定`
+          : "不影响日常写日记，随时来翻找",
+      icon: CircleDashed,
+      accent: "plum",
+      needsAi: false,
+      cta: circleSuggestionCount > 0 ? "去看看" : "开始翻找",
     },
   ];
 
@@ -261,6 +279,7 @@ export function WorkshopView({
             {activePanel === "multiday" && <MultiDayScanPanel />}
             {activePanel === "style" && <StyleProfilePanel />}
             {activePanel === "memory" && <BatchAiPanel />}
+            {activePanel === "circles" && <CircleScanPanel />}
           </motion.div>
         )}
       </AnimatePresence>

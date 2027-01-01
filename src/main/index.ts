@@ -508,6 +508,10 @@ function inferMediaMimeType(filePath: string): string {
       return "image/webp";
     case "gif":
       return "image/gif";
+    case "heic":
+      return "image/heic";
+    case "heif":
+      return "image/heif";
     case "avif":
       return "image/avif";
     case "svg":
@@ -519,6 +523,8 @@ function inferMediaMimeType(filePath: string): string {
       return "video/quicktime";
     case "webm":
       return "video/webm";
+    case "mkv":
+      return "video/x-matroska";
     case "mp3":
       return "audio/mpeg";
     case "m4a":
@@ -529,6 +535,13 @@ function inferMediaMimeType(filePath: string): string {
       return "audio/ogg";
     case "aac":
       return "audio/aac";
+    case "flac":
+      return "audio/flac";
+    case "pdf":
+      return "application/pdf";
+    case "txt":
+    case "md":
+      return "text/plain; charset=utf-8";
     default:
       return "application/octet-stream";
   }

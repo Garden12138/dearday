@@ -13,7 +13,7 @@ import type {
 } from "@shared/types";
 
 export type SettingsTab = "general" | "ai" | "data" | "external";
-export type WorkshopPanel = "import" | "multiday" | "style" | "memory";
+export type WorkshopPanel = "import" | "multiday" | "style" | "memory" | "circles";
 
 export type AppRoute =
   | { view: "tonight" }
@@ -21,6 +21,8 @@ export type AppRoute =
   | { view: "calendar" }
   | { view: "people" }
   | { view: "person"; personId: string }
+  | { view: "circles" }
+  | { view: "circle"; circleId: string }
   | { view: "entry"; entryId: string }
   | { view: "yearReview" }
   | { view: "yearReviewPlayer"; year: number }

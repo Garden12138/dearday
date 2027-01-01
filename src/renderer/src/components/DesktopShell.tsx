@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   BookOpen,
   Calendar,
+  CircleDashed,
   Feather,
   Moon,
   PanelLeft,
@@ -16,7 +17,14 @@ import { useDesktop, type AppRoute } from "../context/DesktopContext";
 import { formatAcceleratorForMac } from "../utils/shortcuts";
 
 type NavItemDef = {
-  key: "tonight" | "timeline" | "calendar" | "people" | "yearReview" | "workshop";
+  key:
+    | "tonight"
+    | "timeline"
+    | "calendar"
+    | "people"
+    | "circles"
+    | "yearReview"
+    | "workshop";
   label: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   target: AppRoute;
@@ -35,6 +43,12 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemDef[] }> = [
     title: "回忆",
     items: [
       { key: "people", label: "人物", icon: Users, target: { view: "people" } },
+      {
+        key: "circles",
+        label: "画个圈圈",
+        icon: CircleDashed,
+        target: { view: "circles" },
+      },
       {
         key: "yearReview",
         label: "年度回望",
@@ -76,6 +90,7 @@ export function DesktopShell({ children }: { children: React.ReactNode }) {
   const isNavActive = (key: string) => {
     if (key === "timeline" && route.view === "entry") return true;
     if (key === "people" && route.view === "person") return true;
+    if (key === "circles" && route.view === "circle") return true;
     if (key === "yearReview" && route.view === "yearReviewPlayer") return true;
     return route.view === key;
   };

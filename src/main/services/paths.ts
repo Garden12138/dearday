@@ -59,6 +59,10 @@ export function getMediaDir(): string {
   return path.join(getDataDir(), "media");
 }
 
+export function getEntryMediaDir(): string {
+  return path.join(getMediaDir(), "entries");
+}
+
 export function getImportsBackupDir(): string {
   return path.join(getDataDir(), "imports_backup");
 }
@@ -77,6 +81,7 @@ export function ensureDataDirs(): string {
     root,
     getAudiosDir(),
     getMediaDir(),
+    getEntryMediaDir(),
     getImportsBackupDir(),
     getExportsMarkdownDir(),
     getBackupsDir(),

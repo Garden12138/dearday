@@ -44,6 +44,8 @@ export const entries = sqliteTable(
     splitIndex: integer("split_index"),
     multiDayFlag: text("multi_day_flag").notNull().default("none"),
     multiDayHintJson: text("multi_day_hint_json"),
+    circleScanFlag: text("circle_scan_flag").notNull().default("none"),
+    circleScanHintJson: text("circle_scan_hint_json"),
     aiProcessedStatus: text("ai_processed_status").notNull().default("pending"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -52,6 +54,31 @@ export const entries = sqliteTable(
     index("idx_entries_logical_date").on(table.logicalDate),
     index("idx_entries_multi_day_flag").on(table.multiDayFlag),
     index("idx_entries_raw_import_id").on(table.rawImportId),
+  ]
+);
+
+export const entryAttachments = sqliteTable(
+  "entry_attachments",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id").references(() => entries.id, {
+      onDelete: "cascade",
+    }),
+    kind: text("kind").notNull(), // 'image' | 'video' | 'audio' | 'file'
+    relPath: text("rel_path").notNull(),
+    originalName: text("original_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    durationSec: integer("duration_sec"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_entry_attachments_entry").on(table.entryId, table.sortOrder),
+    index("idx_entry_attachments_sha256").on(table.sha256),
   ]
 );
 
@@ -110,9 +137,9 @@ export const personMentions = sqliteTable(
     personId: text("person_id")
       .notNull()
       .references(() => people.id, { onDelete: "cascade" }),
-    entryId: text("entry_id")
-      .notNull()
-      .references(() => entries.id, { onDelete: "cascade" }),
+    entryId: text("entry_id").references(() => entries.id, {
+      onDelete: "cascade",
+    }),
     rawMentionName: text("raw_mention_name").notNull(),
     paragraphIndex: integer("paragraph_index"),
     contextSnippet: text("context_snippet").notNull(),
@@ -142,6 +169,66 @@ export const yearReviews = sqliteTable("year_reviews", {
   generatedAt: integer("generated_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+export const circles = sqliteTable(
+  "circles",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    tag: text("tag"),
+    status: text("status").notNull().default("active"),
+    closedNote: text("closed_note"),
+    closedAt: integer("closed_at"),
+    aiAdviceJson: text("ai_advice_json"),
+    aiAdviceUpdatedAt: integer("ai_advice_updated_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_circles_status_updated").on(table.status, table.updatedAt),
+  ]
+);
+
+export const circleItems = sqliteTable(
+  "circle_items",
+  {
+    id: text("id").primaryKey(),
+    circleId: text("circle_id")
+      .notNull()
+      .references(() => circles.id, { onDelete: "cascade" }),
+    entryId: text("entry_id").references(() => entries.id, {
+      onDelete: "set null",
+    }),
+    happenedDate: text("happened_date").notNull(),
+    excerpt: text("excerpt").notNull(),
+    attachmentIdsJson: text("attachment_ids_json").notNull().default("[]"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_circle_items_circle_date").on(
+      table.circleId,
+      table.happenedDate,
+      table.createdAt
+    ),
+    index("idx_circle_items_entry").on(table.entryId),
+  ]
+);
+
+export const circlePeople = sqliteTable(
+  "circle_people",
+  {
+    circleId: text("circle_id")
+      .notNull()
+      .references(() => circles.id, { onDelete: "cascade" }),
+    personId: text("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+  },
+  (table) => [index("idx_circle_people_person").on(table.personId)]
+);
 
 export const appSettings = sqliteTable("app_settings", {
   key: text("key").primaryKey(),
