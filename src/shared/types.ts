@@ -1100,6 +1100,7 @@ export interface DearDayAPI {
     pickLocalAudioFile: () => Promise<{
       canceled: boolean;
       audioBytes?: Uint8Array;
+      existingAudioRelPath?: string;
       mimeType?: string;
       filename?: string;
     }>;

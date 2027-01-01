@@ -126,6 +126,7 @@ import {
   distillStyleProfileGuide,
   getStyleProfileState,
 } from "./services/style-profile";
+import { getAudiosDir } from "./services/paths";
 import {
   inferAudioMimeType,
   saveAudioBuffer,
@@ -674,6 +675,40 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       return { canceled: true };
     }
     const filePath = picked.filePaths[0];
+    const resolvedAudiosDir = path.resolve(getAudiosDir());
+    const audiosRoot = (() => {
+      try {
+        return fs.existsSync(resolvedAudiosDir)
+          ? fs.realpathSync(resolvedAudiosDir)
+          : resolvedAudiosDir;
+      } catch {
+        return resolvedAudiosDir;
+      }
+    })();
+    const resolvedFile = (() => {
+      const resolved = path.resolve(filePath);
+      try {
+        return fs.realpathSync(resolved);
+      } catch {
+        return resolved;
+      }
+    })();
+    const relFromAudios = path.relative(audiosRoot, resolvedFile);
+    const isInsideAudiosDir =
+      Boolean(relFromAudios) &&
+      relFromAudios !== ".." &&
+      !relFromAudios.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relFromAudios);
+
+    if (isInsideAudiosDir) {
+      return {
+        canceled: false,
+        existingAudioRelPath: relFromAudios.split(path.sep).join("/"),
+        mimeType: inferAudioMimeType(filePath),
+        filename: path.basename(filePath),
+      };
+    }
+
     const buf = fs.readFileSync(filePath);
     return {
       canceled: false,

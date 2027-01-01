@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { eq } from "drizzle-orm";
@@ -68,6 +69,35 @@ export function saveAudioBuffer(
   const monthDir = path.join(getAudiosDir(), ym);
   if (!fs.existsSync(monthDir)) {
     fs.mkdirSync(monthDir, { recursive: true });
+  }
+
+  // Deduplicate by extension + byte size + SHA-256 within the target month directory
+  try {
+    const extSuffix = `.${ext.toLowerCase()}`;
+    const entries = fs.readdirSync(monthDir, { withFileTypes: true });
+    let incomingHash: string | null = null;
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (path.extname(entry.name).toLowerCase() !== extSuffix) continue;
+      const candidatePath = path.join(monthDir, entry.name);
+      const stat = fs.statSync(candidatePath);
+      if (stat.size !== buffer.length) continue;
+      if (incomingHash === null) {
+        incomingHash = crypto.createHash("sha256").update(buffer).digest("hex");
+      }
+      const existingHash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(candidatePath))
+        .digest("hex");
+      if (existingHash === incomingHash) {
+        return {
+          audioRelPath: `${ym}/${entry.name}`,
+          absolutePath: candidatePath,
+        };
+      }
+    }
+  } catch {
+    // Fall through to writing a new file if scanning fails
   }
 
   const filename = `${logicalDate}_${timeStamp}.${ext}`;

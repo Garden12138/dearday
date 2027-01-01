@@ -10,6 +10,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  X,
 } from "lucide-react";
 import type { MentionSentiment, MoodCategory } from "@shared/types";
 import { useDesktop } from "../context/DesktopContext";
@@ -37,6 +38,70 @@ interface VoiceStudioProps {
 
 type StudioState = "idle" | "recording" | "paused" | "processing";
 
+const PENDING_VOICE_STORAGE_KEY = "dearday_pending_voice_v1";
+const PENDING_VOICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface PendingVoiceRecord {
+  audioRelPath: string;
+  durationSec: number | null;
+  logicalDate: string;
+  savedAt: number;
+  lastWarning?: string;
+}
+
+function readPendingVoice(): PendingVoiceRecord | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_VOICE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingVoiceRecord>;
+    if (
+      !parsed ||
+      typeof parsed.audioRelPath !== "string" ||
+      !parsed.audioRelPath.trim() ||
+      typeof parsed.savedAt !== "number"
+    ) {
+      window.localStorage.removeItem(PENDING_VOICE_STORAGE_KEY);
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > PENDING_VOICE_MAX_AGE_MS) {
+      window.localStorage.removeItem(PENDING_VOICE_STORAGE_KEY);
+      return null;
+    }
+    return {
+      audioRelPath: parsed.audioRelPath,
+      durationSec:
+        typeof parsed.durationSec === "number" ? parsed.durationSec : null,
+      logicalDate:
+        typeof parsed.logicalDate === "string" ? parsed.logicalDate : "",
+      savedAt: parsed.savedAt,
+      ...(typeof parsed.lastWarning === "string" && parsed.lastWarning.trim()
+        ? { lastWarning: parsed.lastWarning.trim() }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePendingVoice(record: PendingVoiceRecord): void {
+  try {
+    window.localStorage.setItem(
+      PENDING_VOICE_STORAGE_KEY,
+      JSON.stringify(record)
+    );
+  } catch {
+    // Ignore storage quota / access errors
+  }
+}
+
+function clearPendingVoiceStorage(): void {
+  try {
+    window.localStorage.removeItem(PENDING_VOICE_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const { settings, navigate } = useDesktop();
   const [state, setState] = useState<StudioState>("idle");
@@ -44,8 +109,24 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const [bars, setBars] = useState<number[]>(() => Array(24).fill(0.12));
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
-  const [pendingAudioPath, setPendingAudioPath] = useState<string | null>(null);
-  const [pendingDuration, setPendingDuration] = useState<number | null>(null);
+  const [pendingVoice, setPendingVoice] = useState<PendingVoiceRecord | null>(
+    () => readPendingVoice()
+  );
+
+  const persistPendingVoice = useCallback((record: PendingVoiceRecord) => {
+    writePendingVoice(record);
+    setPendingVoice(record);
+  }, []);
+
+  const clearPendingVoice = useCallback(() => {
+    clearPendingVoiceStorage();
+    setPendingVoice(null);
+  }, []);
+
+  const dismissPendingVoice = useCallback(() => {
+    clearPendingVoice();
+    setWarning(null);
+  }, [clearPendingVoice]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -109,7 +190,6 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   const startRecording = useCallback(async () => {
     setWarning(null);
     setStatusNote(null);
-    setPendingAudioPath(null);
 
     try {
       const perm = await window.dearday.voice.checkMicPermission();
@@ -237,7 +317,7 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
       });
 
       if (res.generated) {
-        setPendingAudioPath(null);
+        clearPendingVoice();
         const modelTag = res.generated.usedModelLabel
           ? `（${res.generated.usedModelLabel}）`
           : "";
@@ -253,15 +333,23 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
         });
         setTimeout(() => setStatusNote(null), 4500);
       } else {
-        setPendingAudioPath(res.audioRelPath);
-        setPendingDuration(res.audioDurationSec ?? durationSec);
-        setWarning(res.warning || "当晚原声已保存，稍后可重试整理成稿。");
+        setStatusNote(null);
+        const nextWarning =
+          res.warning || "当晚原声已保存，稍后可重试整理成稿。";
+        persistPendingVoice({
+          audioRelPath: res.audioRelPath,
+          durationSec: res.audioDurationSec ?? durationSec,
+          logicalDate,
+          savedAt: Date.now(),
+          lastWarning: nextWarning,
+        });
         onResult({
           audioRelPath: res.audioRelPath,
           audioDurationSec: res.audioDurationSec ?? durationSec,
         });
       }
     } catch (e) {
+      setStatusNote(null);
       setWarning(e instanceof Error ? e.message : "语音处理失败");
     } finally {
       setState("idle");
@@ -300,9 +388,77 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
     rec.stop();
   };
 
+  const transcribeExistingAudio = async (
+    record: PendingVoiceRecord,
+    opts?: { attachOnFailure?: boolean; processingNote?: string }
+  ) => {
+    setState("processing");
+    setWarning(null);
+    setStatusNote(opts?.processingNote || "正在重新按你的文风整理成稿…");
+    try {
+      const targetLogicalDate = record.logicalDate || logicalDate;
+      const generated = await window.dearday.voice.transcribeSaved({
+        audioRelPath: record.audioRelPath,
+        logicalDate: targetLogicalDate,
+        timezone:
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
+      });
+
+      onResult({
+        audioRelPath: record.audioRelPath,
+        audioDurationSec: record.durationSec,
+        diaryContent: generated.diaryContent,
+        rawTranscript: generated.rawTranscript,
+        moodLabel: generated.moodLabel,
+        moodCategory: generated.moodCategory,
+        mentionedPeople: generated.mentionedPeople,
+      });
+      clearPendingVoice();
+      const modelTag = generated.usedModelLabel
+        ? `（${generated.usedModelLabel}）`
+        : "";
+      setStatusNote(`成稿完成${modelTag}，已写入下方日记纸页`);
+      setTimeout(() => setStatusNote(null), 4000);
+    } catch (e) {
+      setStatusNote(null);
+      const msg = e instanceof Error ? e.message : "成稿失败";
+      if (msg.includes("未找到本地录音文件")) {
+        clearPendingVoice();
+        setWarning("未找到本地录音文件，已自动清除这条失效的待重试记录。");
+      } else {
+        persistPendingVoice({
+          ...record,
+          lastWarning: msg,
+        });
+        if (opts?.attachOnFailure) {
+          onResult({
+            audioRelPath: record.audioRelPath,
+            audioDurationSec: record.durationSec,
+          });
+        }
+      }
+    } finally {
+      setState("idle");
+    }
+  };
+
   const pickLocalAudio = async () => {
     const picked = await window.dearday.voice.pickLocalAudioFile();
-    if (picked.canceled || !picked.audioBytes) return;
+    if (picked.canceled) return;
+    if (picked.existingAudioRelPath) {
+      const record: PendingVoiceRecord = {
+        audioRelPath: picked.existingAudioRelPath,
+        durationSec: null,
+        logicalDate,
+        savedAt: Date.now(),
+      };
+      await transcribeExistingAudio(record, {
+        attachOnFailure: true,
+        processingNote: "正在直接复用原声并按你的文风整理成稿…",
+      });
+      return;
+    }
+    if (!picked.audioBytes) return;
     const mime = picked.mimeType || "audio/mp4";
     // Convert non-wav/mp3 files to 16kHz wav when browser supports decoding them
     if (mime !== "audio/wav" && mime !== "audio/mpeg") {
@@ -323,35 +479,8 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
   };
 
   const retryPendingTranscribe = async () => {
-    if (!pendingAudioPath) return;
-    setState("processing");
-    setWarning(null);
-    setStatusNote("正在重新按你的文风整理成稿…");
-    try {
-      const generated = await window.dearday.voice.transcribeSaved({
-        audioRelPath: pendingAudioPath,
-        logicalDate,
-        timezone:
-          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
-      });
-
-      onResult({
-        audioRelPath: pendingAudioPath,
-        audioDurationSec: pendingDuration,
-        diaryContent: generated.diaryContent,
-        rawTranscript: generated.rawTranscript,
-        moodLabel: generated.moodLabel,
-        moodCategory: generated.moodCategory,
-        mentionedPeople: generated.mentionedPeople,
-      });
-      setPendingAudioPath(null);
-      setStatusNote("成稿完成，已写入下方日记纸页");
-      setTimeout(() => setStatusNote(null), 4000);
-    } catch (e) {
-      setWarning(e instanceof Error ? e.message : "成稿失败");
-    } finally {
-      setState("idle");
-    }
+    if (!pendingVoice) return;
+    await transcribeExistingAudio(pendingVoice);
   };
 
   const formatTimer = (sec: number) =>
@@ -539,19 +668,69 @@ export function VoiceStudio({ logicalDate, onResult }: VoiceStudioProps) {
         </div>
       )}
 
-      {warning && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C28274]/35 bg-[#C28274]/10 px-3.5 py-2.5 text-xs text-[#C28274]">
-          <span>{warning}</span>
-          {pendingAudioPath && hasAiConfigured && (
+      {pendingVoice && state === "idle" && (
+        <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-[var(--accent-amber)]/30 bg-[var(--accent-amber-soft)]/55 px-3.5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 text-[var(--text-primary)]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent-amber)]" />
+              <span className="truncate">
+                有一段刚才保存的原声尚未成稿
+                {pendingVoice.durationSec && pendingVoice.durationSec > 0
+                  ? `（${formatTimer(pendingVoice.durationSec)}）`
+                  : ""}
+              </span>
+            </div>
+            {pendingVoice.lastWarning && (
+              <p className="line-clamp-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {pendingVoice.lastWarning}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
+              disabled={!hasAiConfigured}
               onClick={() => void retryPendingTranscribe()}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] text-[var(--accent-amber)]"
+              title={
+                hasAiConfigured
+                  ? "使用当前「设置 → AI 模型」最新配置重新转写"
+                  : "请先前往设置配置 AI 模型"
+              }
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor: "var(--accent-amber)",
+                color: "#151311",
+              }}
             >
               <RefreshCw className="h-3 w-3" />
               <span>重试成稿</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => navigate({ view: "settings", tab: "ai" })}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/45 hover:text-[var(--accent-amber)]"
+            >
+              <span>去切换模型</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={dismissPendingVoice}
+              title="忽略提示（不会删除磁盘上的原声文件）"
+              className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-paper)]/70 hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3 w-3" />
+              <span>忽略</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {warning && (
+        <div className="mt-3 rounded-xl border border-[#C28274]/35 bg-[#C28274]/10 px-3.5 py-2.5 text-xs text-[#C28274]">
+          {warning}
         </div>
       )}
     </section>

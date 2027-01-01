@@ -10,6 +10,7 @@ import {
   MapPin,
   Paperclip,
   Plus,
+  RefreshCw,
   Save,
   Star,
   Tag,
@@ -33,6 +34,7 @@ import {
 import { AddToCircleModal } from "./AddToCircleModal";
 import { MoodPicker } from "./MoodPicker";
 import { WeatherBadge } from "./WeatherBadge";
+import { useDesktop } from "../context/DesktopContext";
 
 export interface EntryDraft {
   id?: string;
@@ -68,6 +70,7 @@ interface EntryEditorProps {
   headerActions?: React.ReactNode;
   externalDraftPatch?: Partial<EntryDraft> | null;
   externalDraftVersion?: number;
+  onExternalDraftConsumed?: () => void;
 }
 
 export function EntryEditor({
@@ -83,7 +86,10 @@ export function EntryEditor({
   headerActions,
   externalDraftPatch,
   externalDraftVersion = 0,
+  onExternalDraftConsumed,
 }: EntryEditorProps) {
+  const { settings, navigate } = useDesktop();
+  const hasAiConfigured = Boolean(settings?.ai.hasAnyConfiguredProvider);
   const [entryId, setEntryId] = useState<string | undefined>(initialEntry?.id);
   const [currentDate, setCurrentDate] = useState(
     initialEntry?.logicalDate || logicalDate
@@ -134,9 +140,18 @@ export function EntryEditor({
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [circleModalOpen, setCircleModalOpen] = useState(false);
   const [circleInitialExcerpt, setCircleInitialExcerpt] = useState("");
+  const [retranscribing, setRetranscribing] = useState(false);
+  const [retranscribeMessage, setRetranscribeMessage] = useState<string | null>(
+    null
+  );
+  const [retranscribeError, setRetranscribeError] = useState<string | null>(
+    null
+  );
+  const [retranscribeConfirmOpen, setRetranscribeConfirmOpen] = useState(false);
   const dragDepthRef = useRef(0);
   const pendingRef = useRef<PendingAttachmentDTO[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const appliedDraftVersionRef = useRef<number>(0);
 
   useEffect(() => {
     pendingRef.current = pendingAttachments;
@@ -171,6 +186,9 @@ export function EntryEditor({
     pendingRef.current = [];
     setSaveMessage(null);
     setError(null);
+    setRetranscribeMessage(null);
+    setRetranscribeError(null);
+    setRetranscribeConfirmOpen(false);
   }, [initialEntry?.id, initialEntry?.updatedAt, logicalDate]);
 
   useEffect(() => {
@@ -186,20 +204,46 @@ export function EntryEditor({
   }, [defaultLocation, initialEntry, location]);
 
   useEffect(() => {
-    if (!externalDraftPatch || externalDraftVersion === 0) return;
-    if (externalDraftPatch.content !== undefined) {
-      setContent((prev) =>
-        prev.trim()
-          ? `${prev.trim()}\n\n${externalDraftPatch.content}`
-          : externalDraftPatch.content || ""
-      );
+    if (externalDraftVersion === 0) {
+      appliedDraftVersionRef.current = 0;
+      return;
     }
-    if (externalDraftPatch.rawTranscript !== undefined) {
-      setRawTranscript((prev) =>
-        prev && externalDraftPatch.rawTranscript
-          ? `${prev}\n\n${externalDraftPatch.rawTranscript}`
-          : externalDraftPatch.rawTranscript ?? prev
-      );
+    if (
+      !externalDraftPatch ||
+      appliedDraftVersionRef.current === externalDraftVersion
+    ) {
+      return;
+    }
+    appliedDraftVersionRef.current = externalDraftVersion;
+
+    if (externalDraftPatch.content !== undefined) {
+      const nextContent = externalDraftPatch.content.trim();
+      if (nextContent) {
+        setContent((prev) => {
+          const trimmedPrev = prev.trim();
+          if (!trimmedPrev) return nextContent;
+          if (trimmedPrev === nextContent || trimmedPrev.endsWith(nextContent)) {
+            return prev;
+          }
+          return `${trimmedPrev}\n\n${nextContent}`;
+        });
+      }
+    }
+    if (externalDraftPatch.rawTranscript) {
+      const nextTranscript = externalDraftPatch.rawTranscript.trim();
+      if (nextTranscript) {
+        setRawTranscript((prev) => {
+          const trimmedPrev = (prev || "").trim();
+          if (!trimmedPrev) return nextTranscript;
+          if (
+            trimmedPrev === nextTranscript ||
+            trimmedPrev.endsWith(nextTranscript)
+          ) {
+            return prev;
+          }
+          return `${trimmedPrev}\n\n${nextTranscript}`;
+        });
+      }
     }
     if (externalDraftPatch.audioRelPath !== undefined) {
       setAudioRelPath(externalDraftPatch.audioRelPath);
@@ -216,7 +260,8 @@ export function EntryEditor({
     if (externalDraftPatch.mentionedPeople?.length) {
       setPendingPeople(externalDraftPatch.mentionedPeople);
     }
-  }, [externalDraftVersion]);
+    onExternalDraftConsumed?.();
+  }, [externalDraftPatch, externalDraftVersion, onExternalDraftConsumed]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -484,6 +529,72 @@ export function EntryEditor({
 
     setCircleInitialExcerpt(initialExcerpt);
     setCircleModalOpen(true);
+  };
+
+  const runRetranscribe = async (mode: "append" | "replace") => {
+    if (!audioRelPath || retranscribing) return;
+    setRetranscribeConfirmOpen(false);
+    setRetranscribing(true);
+    setRetranscribeError(null);
+    setRetranscribeMessage(null);
+    try {
+      const generated = await window.dearday.voice.transcribeSaved({
+        audioRelPath,
+        logicalDate: currentDate,
+        timezone:
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
+      });
+
+      if (generated.diaryContent) {
+        if (mode === "replace") {
+          setContent(generated.diaryContent);
+        } else {
+          setContent((prev) =>
+            prev.trim()
+              ? `${prev.trim()}\n\n${generated.diaryContent}`
+              : generated.diaryContent
+          );
+        }
+      }
+      if (generated.rawTranscript !== undefined) {
+        setRawTranscript(generated.rawTranscript);
+      }
+      if (!moodLabel && generated.moodLabel) {
+        setMoodLabel(generated.moodLabel);
+      }
+      if (!moodCategory && generated.moodCategory) {
+        setMoodCategory(generated.moodCategory);
+      }
+      setRetranscribeMessage(
+        "已按当前 AI 模型重新整理成稿，别忘了保存修改"
+      );
+    } catch (err) {
+      setRetranscribeError(
+        err instanceof Error
+          ? err.message
+          : "重新整理成稿失败，请检查网络或模型配置"
+      );
+    } finally {
+      setRetranscribing(false);
+    }
+  };
+
+  const handleClickRetranscribe = () => {
+    if (!audioRelPath || retranscribing) return;
+    setRetranscribeError(null);
+    setRetranscribeMessage(null);
+    if (!hasAiConfigured) {
+      setRetranscribeConfirmOpen(false);
+      setRetranscribeError(
+        "尚未配置 AI 模型，请先前往「设置 → AI 模型」配置后再重试。"
+      );
+      return;
+    }
+    if (content.trim().length > 0) {
+      setRetranscribeConfirmOpen(true);
+      return;
+    }
+    void runRetranscribe("replace");
   };
 
   return (
@@ -820,10 +931,92 @@ export function EntryEditor({
                 style={{ backgroundColor: "var(--bg-surface)" }}
               >
                 {audioUrl && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      当晚原声
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        当晚原声
+                      </div>
+                      <button
+                        type="button"
+                        disabled={retranscribing}
+                        onClick={handleClickRetranscribe}
+                        title={
+                          hasAiConfigured
+                            ? "使用当前「设置 → AI 模型」重新转写并整理这段原声"
+                            : "尚未配置 AI 模型，点击提示前往设置"
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-amber)]/50 hover:text-[var(--accent-amber)] disabled:opacity-50"
+                      >
+                        {retranscribing ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" />
+                        )}
+                        <span>
+                          {retranscribing ? "正在整理…" : "重新整理成稿"}
+                        </span>
+                      </button>
                     </div>
+
+                    {retranscribeConfirmOpen && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--accent-amber)]/35 bg-[var(--accent-amber-soft)]/50 px-3 py-2 text-[11px]">
+                        <span className="text-[var(--text-primary)]">
+                          当前纸页已有正文，重新整理后要如何写入？
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void runRetranscribe("append")}
+                            className="rounded-md px-2.5 py-1 font-medium"
+                            style={{
+                              backgroundColor: "var(--accent-amber)",
+                              color: "#151311",
+                            }}
+                          >
+                            追加到文末
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void runRetranscribe("replace")}
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2.5 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            替换正文
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRetranscribeConfirmOpen(false)}
+                            className="px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {retranscribeMessage && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--accent-amber)]">
+                        <Check className="h-3 w-3 shrink-0" />
+                        <span>{retranscribeMessage}</span>
+                      </div>
+                    )}
+
+                    {retranscribeError && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C28274]/35 bg-[#C28274]/10 px-3 py-2 text-[11px] text-[#C28274]">
+                        <span>{retranscribeError}</span>
+                        {!hasAiConfigured && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate({ view: "settings", tab: "ai" })
+                            }
+                            className="rounded-md bg-[var(--bg-paper)] px-2 py-0.5 text-[var(--accent-amber)] hover:opacity-90"
+                          >
+                            前往设置
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <audio
                       controls
                       preload="metadata"

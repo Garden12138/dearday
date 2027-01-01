@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Feather, Plus, Sparkles, X } from "lucide-react";
 import { computeLogicalDate, formatDiaryDateCN } from "@shared/date-utils";
 import type { EntryDTO, LocationInfo, WeatherInfo } from "@shared/types";
@@ -30,31 +30,51 @@ export function TonightView() {
   const [readyReviewYear, setReadyReviewYear] = useState<number | null>(null);
   const [reviewBannerDismissed, setReviewBannerDismissed] = useState(false);
 
+  const loadedDateRef = useRef<string | null>(null);
+  const creatingNewRef = useRef(creatingNew);
+  useEffect(() => {
+    creatingNewRef.current = creatingNew;
+  }, [creatingNew]);
+
+  const clearVoicePatch = useCallback(() => {
+    setVoicePatch(null);
+    setVoicePatchVersion(0);
+  }, []);
+
   useEffect(() => {
     const info = computeLogicalDate(new Date(), cutoffHour);
     setDateInfo(info);
     setActiveDate(info.logicalDate);
   }, [cutoffHour]);
 
-  const loadTonightEntries = useCallback(async (targetDate: string) => {
-    setLoading(true);
-    try {
-      const items = await window.dearday.entries.getByDate(targetDate);
-      setTonightEntries(items || []);
-      setSelectedEntry((prev) => {
-        if (prev && items.some((x) => x.id === prev.id)) {
-          return items.find((x) => x.id === prev.id) || items[0] || null;
-        }
-        return items[0] || null;
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadTonightEntries = useCallback(
+    async (targetDate: string, silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const items = await window.dearday.entries.getByDate(targetDate);
+        setTonightEntries(items || []);
+        setSelectedEntry((prev) => {
+          if (creatingNewRef.current) return prev;
+          if (prev && items.some((x) => x.id === prev.id)) {
+            return items.find((x) => x.id === prev.id) || items[0] || null;
+          }
+          return items[0] || null;
+        });
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    void loadTonightEntries(activeDate);
-  }, [activeDate, dataRevision, loadTonightEntries]);
+    const isDateSwitch = loadedDateRef.current !== activeDate;
+    loadedDateRef.current = activeDate;
+    if (isDateSwitch) {
+      clearVoicePatch();
+    }
+    void loadTonightEntries(activeDate, !isDateSwitch);
+  }, [activeDate, dataRevision, loadTonightEntries, clearVoicePatch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,6 +155,7 @@ export function TonightView() {
             <button
               type="button"
               onClick={() => {
+                clearVoicePatch();
                 setSelectedEntry(null);
                 setCreatingNew(true);
               }}
@@ -241,6 +262,7 @@ export function TonightView() {
                 key={item.id}
                 type="button"
                 onClick={() => {
+                  clearVoicePatch();
                   setCreatingNew(false);
                   setSelectedEntry(item);
                 }}
@@ -278,8 +300,15 @@ export function TonightView() {
           defaultLocation={location || settings?.defaultLocation || null}
           externalDraftPatch={voicePatch}
           externalDraftVersion={voicePatchVersion}
-          onLogicalDateChange={(nextDate) => setActiveDate(nextDate)}
+          onExternalDraftConsumed={clearVoicePatch}
+          onLogicalDateChange={(nextDate) => {
+            if (nextDate !== activeDate) {
+              clearVoicePatch();
+            }
+            setActiveDate(nextDate);
+          }}
           onSaved={(saved) => {
+            clearVoicePatch();
             setSelectedEntry(saved);
             setCreatingNew(false);
             setTonightEntries((prev) => {
